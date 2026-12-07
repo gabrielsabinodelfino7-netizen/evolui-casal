@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="couple" data-mode="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="robots" content="noindex, nofollow, noarchive, nosnippet" />
+    <meta name="googlebot" content="noindex, nofollow, noarchive, nosnippet" />
+    <title>Evolui Casal — Treino, Kcal e Constância a Dois</title>
+    <meta
+      name="description"
+      content="Acompanhamento colaborativo de recomposição corporal para casais: calorias, treinos, foguinho animado evolutivo, escudos e heatmap de 18 semanas."
+    />
+    <meta name="theme-color" content="#DDEEFB" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Evolui Casal" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
+    <link rel="icon" href="./icons/icon.svg" type="image/svg+xml" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles/tokens.css" />
+    <link rel="stylesheet" href="./styles/glass.css" />
+    <link rel="stylesheet" href="./styles/layout.css" />
+  </head>
+  <body>
+    <div class="ambient-layer" aria-hidden="true">
+      <div class="ambient-orb ambient-orb--1"></div>
+      <div class="ambient-orb ambient-orb--2"></div>
+      <div class="ambient-orb ambient-orb--3"></div>
+    </div>
+
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+    <div class="app-shell">
+      <header class="glass-card top-bar">
+        <div class="top-bar__row">
+          <div class="brand-group">
+            <img src="./icons/icon.svg" alt="" width="42" height="42" style="border-radius:13px;" />
+            <div>
+              <h1 class="brand-title">Evolui Casal</h1>
+              <div class="brand-subtitle">Recomposição corporal colaborativa</div>
+            </div>
+          </div>
+
+          <div class="top-controls">
+            <div class="date-nav" aria-label="Navegação de data">
+              <button type="button" id="btn-date-prev" class="btn btn--glass btn--icon" title="Dia anterior" aria-label="Dia anterior">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+              </button>
+              <span id="date-nav-label" class="date-nav__label tabular-nums">Hoje</span>
+              <button type="button" id="btn-date-next" class="btn btn--glass btn--icon" title="Próximo dia" aria-label="Próximo dia">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+              </button>
+            </div>
+
+            <button type="button" id="btn-date-today" class="btn btn--glass btn--sm" hidden>Voltar para Hoje</button>
+
+            <button type="button" id="btn-color-mode" class="btn btn--glass btn--sm" title="Alternar tema claro/escuro" aria-label="Alternar modo claro e escuro">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+              <span>Dark</span>
+            </button>
+
+            <button type="button" id="btn-cloud-sync" class="btn btn--glass btn--sm">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+              <span id="cloud-pill-text">Local · Nuvem</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="desktop-tabs-row">
+          <div id="desktop-tabs" class="segmented desktop-nav-tabs" role="tablist" aria-label="Visões do app"></div>
+          <div id="session-badge" class="session-badge" hidden></div>
+        </div>
+      </header>
+
+      <main id="main-content" style="display:flex;flex-direction:column;gap:16px;"></main>
+    </div>
+
+    <!-- Liquid Glass "+" Two-Option Speed-Dial Menu (Refeição / Treino) -->
+    <div id="fab-backdrop" class="fab-backdrop" hidden></div>
+    <div id="fab-menu" class="fab-menu" role="menu" aria-label="Opções de registro" hidden>
+      <button type="button" class="fab-choice" role="menuitem" data-action="open-meal">
+        <span class="squircle-badge">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/></svg>
+        </span>
+        <span style="text-align:left;">
+          Refeição
+          <span class="fab-choice__sub">kcal ou refeição livre</span>
+        </span>
+      </button>
+
+      <button type="button" class="fab-choice" role="menuitem" data-action="open-workout">
+        <span class="squircle-badge">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.4 14.4 9.6 9.6"/><path d="M18.657 21.485a2 2 0 1 1-2.829-2.828l-1.767 1.768a2 2 0 1 1-2.829-2.829l6.364-6.364a2 2 0 1 1 2.829 2.829l-1.768 1.767a2 2 0 1 1 2.828 2.829Z"/><path d="m21.5 21.5-1.4-1.4"/><path d="M3.9 3.9 2.5 2.5"/><path d="M6.404 12.768a2 2 0 1 1-2.829-2.829l1.768-1.767a2 2 0 1 1-2.828-2.829l2.828-2.828a2 2 0 1 1 2.829 2.828l1.767-1.768a2 2 0 1 1 2.829 2.829Z"/></svg>
+        </span>
+        <span style="text-align:left;">
+          Treino
+          <span class="fab-choice__sub">exercício ou descanso</span>
+        </span>
+      </button>
+    </div>
+
+    <!-- Desktop Floating Liquid Glass "+" Button -->
+    <div class="desktop-fab-wrap">
+      <button type="button" id="desktop-fab" class="desktop-fab-pill" aria-haspopup="menu" aria-expanded="false">
+        <span class="desktop-fab-orb">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        </span>
+        <span id="desktop-fab-label">Registrar</span>
+      </button>
+    </div>
+
+    <!-- Mobile Floating Liquid Glass Bottom Dock -->
+    <nav id="bottom-dock" class="bottom-dock" aria-label="Navegação principal mobile">
+      <button type="button" class="dock-btn is-active" data-action="switch-tab" data-tab="couple">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        <span>Casal</span>
+      </button>
+
+      <button type="button" class="dock-btn" data-action="switch-tab" data-tab="male">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        <span id="dock-label-male">Gabriel</span>
+      </button>
+
+      <button type="button" id="dock-fab" class="dock-fab" aria-haspopup="menu" aria-expanded="false" title="Adicionar registro" aria-label="Abrir opções de registro">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+
+      <button type="button" class="dock-btn" data-action="switch-tab" data-tab="female">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        <span id="dock-label-female">Fernanda</span>
+      </button>
+
+      <button type="button" class="dock-btn" data-action="open-settings">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+        <span>Ajustes</span>
+      </button>
+    </nav>
+
+    <!-- Mandatory Startup Identity Selection Modal -->
+    <dialog id="dialog-identity" class="glass-dialog" closedby="none" aria-labelledby="dialog-identity-title">
+      <div class="dialog__header">
+        <h2 id="dialog-identity-title" class="dialog__title">Quem está usando este aparelho?</h2>
+      </div>
+      <div id="dialog-identity-body" class="dialog__body"></div>
+    </dialog>
+
+    <!-- Flame Progression Tiers Modal -->
+    <dialog id="dialog-flame-tiers" class="glass-dialog" aria-labelledby="dialog-flame-tiers-title">
+      <div class="dialog__header">
+        <h2 id="dialog-flame-tiers-title" class="dialog__title">Evolução das Chamas</h2>
+        <button type="button" class="btn btn--glass btn--icon" data-close-dialog="dialog-flame-tiers" aria-label="Fechar">✕</button>
+      </div>
+      <div id="dialog-flame-tiers-body" class="dialog__body"></div>
+    </dialog>
+
+    <!-- Modals -->
+    <dialog id="dialog-meal" class="glass-dialog" aria-labelledby="dialog-meal-title">
+      <div class="dialog__header">
+        <h2 id="dialog-meal-title" class="dialog__title">Refeição</h2>
+        <button type="button" class="btn btn--glass btn--icon" data-close-dialog="dialog-meal" aria-label="Fechar">✕</button>
+      </div>
+      <div id="dialog-meal-body" class="dialog__body"></div>
+    </dialog>
+
+    <dialog id="dialog-workout" class="glass-dialog" aria-labelledby="dialog-workout-title">
+      <div class="dialog__header">
+        <h2 id="dialog-workout-title" class="dialog__title">Treino</h2>
+        <button type="button" class="btn btn--glass btn--icon" data-close-dialog="dialog-workout" aria-label="Fechar">✕</button>
+      </div>
+      <div id="dialog-workout-body" class="dialog__body"></div>
+    </dialog>
+
+    <dialog id="dialog-settings" class="glass-dialog" aria-labelledby="dialog-settings-title">
+      <div class="dialog__header">
+        <h2 id="dialog-settings-title" class="dialog__title">Minhas Configurações & TMB</h2>
+        <button type="button" class="btn btn--glass btn--icon" data-close-dialog="dialog-settings" aria-label="Fechar">✕</button>
+      </div>
+      <div id="dialog-settings-body" class="dialog__body"></div>
+    </dialog>
+
+    <dialog id="dialog-cloud" class="glass-dialog" aria-labelledby="dialog-cloud-title">
+      <div class="dialog__header">
+        <h2 id="dialog-cloud-title" class="dialog__title">Sincronização Firebase & Backup</h2>
+        <button type="button" class="btn btn--glass btn--icon" data-close-dialog="dialog-cloud" aria-label="Fechar">✕</button>
+      </div>
+      <div id="dialog-cloud-body" class="dialog__body"></div>
+    </dialog>
+
+    <dialog id="dialog-day" class="glass-dialog" aria-labelledby="dialog-day-title">
+      <div class="dialog__header">
+        <h2 id="dialog-day-title" class="dialog__title">Resumo do Dia</h2>
+        <button type="button" class="btn btn--glass btn--icon" data-close-dialog="dialog-day" aria-label="Fechar">✕</button>
+      </div>
+      <div id="dialog-day-body" class="dialog__body"></div>
+    </dialog>
+
+    <script type="module" src="./js/app.js"></script>
+  </body>
+</html>

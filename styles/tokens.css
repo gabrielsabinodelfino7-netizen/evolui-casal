@@ -1,0 +1,356 @@
+/* ==========================================================================
+   Evolui Casal — Liquid Glass Design Tokens
+   3 Tab Atmospheres (couple, male, female) x 2 Brightness Modes (light, dark)
+   ========================================================================== */
+
+:root {
+  --font-sans: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+
+  /* Radii */
+  --radius-card: 26px;
+  --radius-card-sm: 18px;
+  --radius-pill: 999px;
+  --radius-squircle: 17px;
+  --radius-input: 15px;
+
+  /* Semantic Status Colors */
+  --status-green: #10B981;
+  --status-green-soft: rgba(16, 185, 129, 0.16);
+  --status-yellow: #F59E0B;
+  --status-yellow-soft: rgba(245, 158, 11, 0.18);
+  --status-red: #EF4444;
+  --status-red-soft: rgba(239, 68, 68, 0.16);
+  --status-shield: #38BDF8;
+
+  /* Trophy gold */
+  --trophy-bg: rgba(245, 158, 11, 0.14);
+  --trophy-border: rgba(245, 158, 11, 0.42);
+  --trophy-ink: #B45309;
+
+  /* Liquid Glass blur parameters */
+  --lg-blur: blur(28px) saturate(190%);
+  --lg-dock-blur: blur(34px) saturate(210%);
+
+  /* Motion */
+  --ease-glass: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.48, 0.64, 1);
+  --t-fast: 180ms;
+  --t-med: 340ms;
+}
+
+/* ==========================================================================
+   LIGHT MODE PALETTES
+   ========================================================================== */
+
+/* 1A. Casal (Light) — Azul Claro Tranquilo e Suave */
+[data-theme="couple"][data-mode="light"],
+[data-theme="couple"]:not([data-mode]) {
+  --bg-canvas: linear-gradient(145deg, #DDEEFB 0%, #CEE5F8 45%, #EAF3FC 100%);
+  --orb-1: radial-gradient(circle, rgba(78, 162, 236, 0.56) 0%, rgba(78, 162, 236, 0) 68%);
+  --orb-2: radial-gradient(circle, rgba(139, 198, 248, 0.58) 0%, rgba(139, 198, 248, 0) 68%);
+  --orb-3: radial-gradient(circle, rgba(196, 181, 253, 0.38) 0%, rgba(196, 181, 253, 0) 70%);
+
+  --glass-bg: linear-gradient(140deg, rgba(255, 255, 255, 0.62) 0%, rgba(255, 255, 255, 0.36) 52%, rgba(255, 255, 255, 0.54) 100%);
+  --glass-bg-elevated: linear-gradient(140deg, rgba(255, 255, 255, 0.78) 0%, rgba(242, 249, 255, 0.52) 100%);
+  --glass-bg-subtle: rgba(255, 255, 255, 0.42);
+  --glass-sheen: linear-gradient(125deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0.14) 28%, rgba(255, 255, 255, 0) 55%);
+  --glass-border: rgba(255, 255, 255, 0.88);
+  --glass-border-outer: rgba(37, 116, 184, 0.15);
+  --glass-shadow: 0 22px 48px -18px rgba(17, 46, 74, 0.18), 0 4px 14px -4px rgba(17, 46, 74, 0.08);
+  --glass-inset: inset 0 1.5px 1px rgba(255, 255, 255, 0.96), inset 1px 0 1px rgba(255, 255, 255, 0.52), inset 0 -1.5px 2px rgba(25, 76, 124, 0.08);
+
+  --squircle-bg: linear-gradient(145deg, rgba(255, 255, 255, 0.88), rgba(214, 234, 252, 0.52));
+  --squircle-border: rgba(255, 255, 255, 0.96);
+  --squircle-shadow: 0 10px 22px -8px rgba(17, 46, 74, 0.22), inset 0 2px 1.5px rgba(255, 255, 255, 0.98), inset 0 -2px 3px rgba(37, 116, 184, 0.16);
+
+  --dock-bg: linear-gradient(135deg, rgba(255, 255, 255, 0.62) 0%, rgba(235, 246, 255, 0.40) 50%, rgba(255, 255, 255, 0.58) 100%);
+  --dock-pill-active: linear-gradient(145deg, rgba(255, 255, 255, 0.88), rgba(215, 236, 254, 0.62));
+  --dock-fab-bg: linear-gradient(145deg, rgba(56, 148, 224, 0.92), rgba(27, 98, 168, 0.88));
+
+  --ink-primary: #10263A;
+  --ink-secondary: #3C5973;
+  --ink-muted: #5F7B94;
+
+  --accent: #2574B8;
+  --accent-strong: #1A5A91;
+  --accent-soft: rgba(37, 116, 184, 0.14);
+  --accent-ink: #FFFFFF;
+
+  --ring-track: rgba(26, 90, 145, 0.13);
+  --heatmap-empty: rgba(16, 38, 58, 0.09);
+  --heatmap-future: rgba(16, 38, 58, 0.04);
+
+  --dialog-bg: linear-gradient(150deg, rgba(247, 251, 255, 0.86), rgba(232, 243, 253, 0.78));
+  --input-bg: rgba(255, 255, 255, 0.72);
+  --input-border: rgba(37, 116, 184, 0.25);
+
+  --flame-card-bg: linear-gradient(135deg, rgba(255, 255, 255, 0.70) 0%, rgba(244, 249, 255, 0.44) 100%);
+  --flame-ring-bg: radial-gradient(circle at 38% 28%, rgba(255, 255, 255, 0.84), rgba(226, 239, 252, 0.46));
+
+  --status-green-text: #047857;
+  --status-yellow-text: #B45309;
+  --status-red-text: #B91C1C;
+  --trophy-ink: #92400E;
+}
+
+/* 2A. Masculino (Light) — Azul Mais Forte e Marcante */
+[data-theme="male"][data-mode="light"],
+[data-theme="male"]:not([data-mode]) {
+  --bg-canvas: linear-gradient(145deg, #BFD7FA 0%, #9FC2F5 48%, #D6E6FD 100%);
+  --orb-1: radial-gradient(circle, rgba(29, 78, 216, 0.48) 0%, rgba(29, 78, 216, 0) 68%);
+  --orb-2: radial-gradient(circle, rgba(37, 99, 235, 0.42) 0%, rgba(37, 99, 235, 0) 68%);
+  --orb-3: radial-gradient(circle, rgba(14, 165, 233, 0.36) 0%, rgba(14, 165, 233, 0) 70%);
+
+  --glass-bg: linear-gradient(140deg, rgba(244, 248, 255, 0.64) 0%, rgba(218, 232, 255, 0.38) 52%, rgba(235, 244, 255, 0.56) 100%);
+  --glass-bg-elevated: linear-gradient(140deg, rgba(255, 255, 255, 0.78) 0%, rgba(221, 235, 255, 0.56) 100%);
+  --glass-bg-subtle: rgba(255, 255, 255, 0.42);
+  --glass-sheen: linear-gradient(125deg, rgba(255, 255, 255, 0.76) 0%, rgba(255, 255, 255, 0.14) 28%, rgba(255, 255, 255, 0) 55%);
+  --glass-border: rgba(255, 255, 255, 0.86);
+  --glass-border-outer: rgba(29, 78, 216, 0.22);
+  --glass-shadow: 0 22px 48px -16px rgba(15, 38, 86, 0.24), 0 4px 14px -4px rgba(15, 38, 86, 0.12);
+  --glass-inset: inset 0 1.5px 1px rgba(255, 255, 255, 0.94), inset 1px 0 1px rgba(255, 255, 255, 0.48), inset 0 -1.5px 2px rgba(29, 78, 216, 0.12);
+
+  --squircle-bg: linear-gradient(145deg, rgba(255, 255, 255, 0.88), rgba(191, 219, 254, 0.58));
+  --squircle-border: rgba(255, 255, 255, 0.94);
+  --squircle-shadow: 0 10px 22px -8px rgba(15, 38, 86, 0.26), inset 0 2px 1.5px rgba(255, 255, 255, 0.95), inset 0 -2px 3px rgba(29, 78, 216, 0.18);
+
+  --dock-bg: linear-gradient(135deg, rgba(242, 247, 255, 0.64) 0%, rgba(204, 224, 255, 0.44) 50%, rgba(242, 247, 255, 0.60) 100%);
+  --dock-pill-active: linear-gradient(145deg, rgba(255, 255, 255, 0.90), rgba(191, 219, 254, 0.66));
+  --dock-fab-bg: linear-gradient(145deg, rgba(37, 99, 235, 0.94), rgba(29, 78, 216, 0.92));
+
+  --ink-primary: #0B1F44;
+  --ink-secondary: #1E3A6E;
+  --ink-muted: #3F5B8E;
+
+  --accent: #1D4ED8;
+  --accent-strong: #1E3A8A;
+  --accent-soft: rgba(29, 78, 216, 0.15);
+  --accent-ink: #FFFFFF;
+
+  --ring-track: rgba(29, 78, 216, 0.16);
+  --heatmap-empty: rgba(11, 31, 68, 0.11);
+  --heatmap-future: rgba(11, 31, 68, 0.05);
+
+  --dialog-bg: linear-gradient(150deg, rgba(240, 246, 255, 0.88), rgba(219, 234, 254, 0.80));
+  --input-bg: rgba(255, 255, 255, 0.76);
+  --input-border: rgba(29, 78, 216, 0.28);
+
+  --flame-card-bg: linear-gradient(135deg, rgba(242, 247, 255, 0.72) 0%, rgba(212, 229, 255, 0.46) 100%);
+  --flame-ring-bg: radial-gradient(circle at 38% 28%, rgba(255, 255, 255, 0.86), rgba(191, 219, 254, 0.50));
+
+  --status-green-text: #065F46;
+  --status-yellow-text: #92400E;
+  --status-red-text: #991B1B;
+  --trophy-ink: #92400E;
+}
+
+/* 3A. Feminino (Light) — Lavanda e Roxo Leve, Suave e Delicado */
+[data-theme="female"][data-mode="light"],
+[data-theme="female"]:not([data-mode]) {
+  --bg-canvas: linear-gradient(145deg, #F3EAFC 0%, #E7D8FA 48%, #F9F4FF 100%);
+  --orb-1: radial-gradient(circle, rgba(167, 139, 250, 0.52) 0%, rgba(167, 139, 250, 0) 68%);
+  --orb-2: radial-gradient(circle, rgba(216, 180, 254, 0.58) 0%, rgba(216, 180, 254, 0) 68%);
+  --orb-3: radial-gradient(circle, rgba(244, 180, 218, 0.42) 0%, rgba(244, 180, 218, 0) 70%);
+
+  --glass-bg: linear-gradient(140deg, rgba(255, 255, 255, 0.66) 0%, rgba(248, 242, 255, 0.38) 52%, rgba(255, 255, 255, 0.56) 100%);
+  --glass-bg-elevated: linear-gradient(140deg, rgba(255, 255, 255, 0.82) 0%, rgba(245, 236, 255, 0.56) 100%);
+  --glass-bg-subtle: rgba(255, 255, 255, 0.46);
+  --glass-sheen: linear-gradient(125deg, rgba(255, 255, 255, 0.78) 0%, rgba(255, 255, 255, 0.15) 28%, rgba(255, 255, 255, 0) 55%);
+  --glass-border: rgba(255, 255, 255, 0.90);
+  --glass-border-outer: rgba(139, 92, 246, 0.16);
+  --glass-shadow: 0 22px 48px -18px rgba(76, 36, 122, 0.17), 0 4px 14px -4px rgba(76, 36, 122, 0.07);
+  --glass-inset: inset 0 1.5px 1px rgba(255, 255, 255, 0.96), inset 1px 0 1px rgba(255, 255, 255, 0.55), inset 0 -1.5px 2px rgba(124, 58, 237, 0.08);
+
+  --squircle-bg: linear-gradient(145deg, rgba(255, 255, 255, 0.90), rgba(233, 213, 255, 0.56));
+  --squircle-border: rgba(255, 255, 255, 0.96);
+  --squircle-shadow: 0 10px 22px -8px rgba(76, 36, 122, 0.20), inset 0 2px 1.5px rgba(255, 255, 255, 0.98), inset 0 -2px 3px rgba(139, 92, 246, 0.15);
+
+  --dock-bg: linear-gradient(135deg, rgba(255, 255, 255, 0.66) 0%, rgba(242, 231, 255, 0.44) 50%, rgba(255, 255, 255, 0.60) 100%);
+  --dock-pill-active: linear-gradient(145deg, rgba(255, 255, 255, 0.92), rgba(233, 213, 255, 0.64));
+  --dock-fab-bg: linear-gradient(145deg, rgba(167, 139, 250, 0.95), rgba(124, 58, 237, 0.92));
+
+  --ink-primary: #2B1642;
+  --ink-secondary: #583F73;
+  --ink-muted: #7C6398;
+
+  --accent: #8B5CF6;
+  --accent-strong: #6D28D9;
+  --accent-soft: rgba(139, 92, 246, 0.14);
+  --accent-ink: #FFFFFF;
+
+  --ring-track: rgba(139, 92, 246, 0.15);
+  --heatmap-empty: rgba(76, 36, 122, 0.09);
+  --heatmap-future: rgba(76, 36, 122, 0.04);
+
+  --dialog-bg: linear-gradient(150deg, rgba(251, 247, 255, 0.88), rgba(241, 231, 254, 0.80));
+  --input-bg: rgba(255, 255, 255, 0.76);
+  --input-border: rgba(139, 92, 246, 0.26);
+
+  --flame-card-bg: linear-gradient(135deg, rgba(255, 255, 255, 0.72) 0%, rgba(246, 238, 255, 0.48) 100%);
+  --flame-ring-bg: radial-gradient(circle at 38% 28%, rgba(255, 255, 255, 0.88), rgba(233, 213, 255, 0.48));
+
+  --status-green-text: #047857;
+  --status-yellow-text: #B45309;
+  --status-red-text: #B91C1C;
+  --trophy-ink: #92400E;
+}
+
+/* ==========================================================================
+   DARK MODE PALETTES (Liquid Obsidian / Smoked Crystal Glass)
+   ========================================================================== */
+
+/* 1B. Casal (Dark) — Azul Noturno Tranquilo */
+[data-theme="couple"][data-mode="dark"] {
+  --bg-canvas: linear-gradient(145deg, #07111E 0%, #0C1C30 50%, #102640 100%);
+  --orb-1: radial-gradient(circle, rgba(56, 189, 248, 0.28) 0%, rgba(56, 189, 248, 0) 68%);
+  --orb-2: radial-gradient(circle, rgba(59, 130, 246, 0.26) 0%, rgba(59, 130, 246, 0) 68%);
+  --orb-3: radial-gradient(circle, rgba(167, 139, 250, 0.20) 0%, rgba(167, 139, 250, 0) 70%);
+
+  --glass-bg: linear-gradient(140deg, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.04) 55%, rgba(255, 255, 255, 0.08) 100%);
+  --glass-bg-elevated: linear-gradient(140deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.06) 100%);
+  --glass-bg-subtle: rgba(255, 255, 255, 0.06);
+  --glass-sheen: linear-gradient(125deg, rgba(255, 255, 255, 0.20) 0%, rgba(255, 255, 255, 0.04) 28%, rgba(255, 255, 255, 0) 55%);
+  --glass-border: rgba(186, 230, 253, 0.24);
+  --glass-border-outer: rgba(56, 189, 248, 0.16);
+  --glass-shadow: 0 24px 54px -16px rgba(0, 5, 14, 0.68), 0 4px 16px -4px rgba(0, 5, 14, 0.42);
+  --glass-inset: inset 0 1.2px 0.8px rgba(255, 255, 255, 0.24), inset 1px 0 1px rgba(255, 255, 255, 0.10), inset 0 -1.5px 2px rgba(0, 0, 0, 0.42);
+
+  --squircle-bg: linear-gradient(145deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.05));
+  --squircle-border: rgba(186, 230, 253, 0.32);
+  --squircle-shadow: 0 10px 24px -8px rgba(0, 5, 14, 0.65), inset 0 1.5px 1px rgba(255, 255, 255, 0.30), inset 0 -2px 3px rgba(0, 0, 0, 0.48);
+
+  --dock-bg: linear-gradient(135deg, rgba(16, 36, 60, 0.62) 0%, rgba(10, 24, 42, 0.46) 50%, rgba(18, 40, 66, 0.60) 100%);
+  --dock-pill-active: linear-gradient(145deg, rgba(255, 255, 255, 0.22), rgba(56, 189, 248, 0.14));
+  --dock-fab-bg: linear-gradient(145deg, rgba(56, 189, 248, 0.90), rgba(37, 99, 235, 0.90));
+
+  --ink-primary: #F1F7FF;
+  --ink-secondary: #B8CFE8;
+  --ink-muted: #82A1C4;
+
+  --accent: #38BDF8;
+  --accent-strong: #7DD3FC;
+  --accent-soft: rgba(56, 189, 248, 0.18);
+  --accent-ink: #071322;
+
+  --ring-track: rgba(186, 230, 253, 0.14);
+  --heatmap-empty: rgba(186, 230, 253, 0.10);
+  --heatmap-future: rgba(186, 230, 253, 0.04);
+
+  --dialog-bg: linear-gradient(150deg, rgba(13, 28, 48, 0.92), rgba(8, 19, 34, 0.90));
+  --input-bg: rgba(7, 17, 30, 0.72);
+  --input-border: rgba(125, 211, 252, 0.28);
+
+  --flame-card-bg: linear-gradient(135deg, rgba(20, 22, 32, 0.78) 0%, rgba(12, 20, 34, 0.70) 100%);
+  --flame-ring-bg: radial-gradient(circle at 38% 28%, rgba(255, 255, 255, 0.12), rgba(8, 12, 22, 0.72));
+
+  --status-green-text: #34D399;
+  --status-yellow-text: #FBBF24;
+  --status-red-text: #F87171;
+  --trophy-bg: rgba(251, 191, 36, 0.13);
+  --trophy-border: rgba(251, 191, 36, 0.36);
+  --trophy-ink: #FCD34D;
+}
+
+/* 2B. Masculino (Dark) — Azul Cobalto Profundo e Marcante */
+[data-theme="male"][data-mode="dark"] {
+  --bg-canvas: linear-gradient(145deg, #040B17 0%, #091B36 52%, #102B54 100%);
+  --orb-1: radial-gradient(circle, rgba(59, 130, 246, 0.38) 0%, rgba(59, 130, 246, 0) 68%);
+  --orb-2: radial-gradient(circle, rgba(37, 99, 235, 0.34) 0%, rgba(37, 99, 235, 0) 68%);
+  --orb-3: radial-gradient(circle, rgba(14, 165, 233, 0.24) 0%, rgba(14, 165, 233, 0) 70%);
+
+  --glass-bg: linear-gradient(140deg, rgba(59, 130, 246, 0.16) 0%, rgba(15, 36, 70, 0.42) 55%, rgba(59, 130, 246, 0.10) 100%);
+  --glass-bg-elevated: linear-gradient(140deg, rgba(59, 130, 246, 0.22) 0%, rgba(18, 44, 84, 0.56) 100%);
+  --glass-bg-subtle: rgba(15, 36, 70, 0.48);
+  --glass-sheen: linear-gradient(125deg, rgba(191, 219, 254, 0.22) 0%, rgba(191, 219, 254, 0.04) 28%, rgba(255, 255, 255, 0) 55%);
+  --glass-border: rgba(147, 197, 253, 0.28);
+  --glass-border-outer: rgba(59, 130, 246, 0.28);
+  --glass-shadow: 0 24px 54px -16px rgba(1, 6, 16, 0.74), 0 4px 16px -4px rgba(1, 6, 16, 0.48);
+  --glass-inset: inset 0 1.2px 0.8px rgba(191, 219, 254, 0.26), inset 1px 0 1px rgba(191, 219, 254, 0.10), inset 0 -1.5px 2px rgba(0, 0, 0, 0.48);
+
+  --squircle-bg: linear-gradient(145deg, rgba(59, 130, 246, 0.28), rgba(15, 36, 70, 0.64));
+  --squircle-border: rgba(147, 197, 253, 0.38);
+  --squircle-shadow: 0 10px 24px -8px rgba(1, 6, 16, 0.72), inset 0 1.5px 1px rgba(191, 219, 254, 0.34), inset 0 -2px 3px rgba(0, 0, 0, 0.54);
+
+  --dock-bg: linear-gradient(135deg, rgba(14, 34, 68, 0.68) 0%, rgba(8, 22, 46, 0.52) 50%, rgba(16, 38, 76, 0.66) 100%);
+  --dock-pill-active: linear-gradient(145deg, rgba(96, 165, 250, 0.28), rgba(37, 99, 235, 0.20));
+  --dock-fab-bg: linear-gradient(145deg, rgba(96, 165, 250, 0.94), rgba(37, 99, 235, 0.94));
+
+  --ink-primary: #F2F7FF;
+  --ink-secondary: #BDD2EE;
+  --ink-muted: #86A7D4;
+
+  --accent: #3B82F6;
+  --accent-strong: #60A5FA;
+  --accent-soft: rgba(59, 130, 246, 0.24);
+  --accent-ink: #FFFFFF;
+
+  --ring-track: rgba(147, 197, 253, 0.16);
+  --heatmap-empty: rgba(191, 219, 254, 0.11);
+  --heatmap-future: rgba(191, 219, 254, 0.05);
+
+  --dialog-bg: linear-gradient(150deg, rgba(11, 27, 54, 0.94), rgba(6, 17, 36, 0.92));
+  --input-bg: rgba(5, 14, 30, 0.78);
+  --input-border: rgba(96, 165, 250, 0.36);
+
+  --flame-card-bg: linear-gradient(135deg, rgba(15, 24, 44, 0.84) 0%, rgba(8, 18, 36, 0.76) 100%);
+  --flame-ring-bg: radial-gradient(circle at 38% 28%, rgba(255, 255, 255, 0.12), rgba(6, 12, 24, 0.76));
+
+  --status-green-text: #34D399;
+  --status-yellow-text: #FBBF24;
+  --status-red-text: #F87171;
+  --trophy-bg: rgba(251, 191, 36, 0.14);
+  --trophy-border: rgba(251, 191, 36, 0.38);
+  --trophy-ink: #FCD34D;
+}
+
+/* 3B. Feminino (Dark) — Ametista e Lavanda Noturna Suave */
+[data-theme="female"][data-mode="dark"] {
+  --bg-canvas: linear-gradient(145deg, #11091C 0%, #1B102E 52%, #261640 100%);
+  --orb-1: radial-gradient(circle, rgba(167, 139, 250, 0.32) 0%, rgba(167, 139, 250, 0) 68%);
+  --orb-2: radial-gradient(circle, rgba(192, 132, 252, 0.28) 0%, rgba(192, 132, 252, 0) 68%);
+  --orb-3: radial-gradient(circle, rgba(244, 114, 182, 0.20) 0%, rgba(244, 114, 182, 0) 70%);
+
+  --glass-bg: linear-gradient(140deg, rgba(196, 181, 253, 0.14) 0%, rgba(36, 21, 60, 0.42) 55%, rgba(196, 181, 253, 0.09) 100%);
+  --glass-bg-elevated: linear-gradient(140deg, rgba(196, 181, 253, 0.20) 0%, rgba(44, 26, 72, 0.56) 100%);
+  --glass-bg-subtle: rgba(36, 21, 60, 0.48);
+  --glass-sheen: linear-gradient(125deg, rgba(233, 213, 255, 0.22) 0%, rgba(233, 213, 255, 0.04) 28%, rgba(255, 255, 255, 0) 55%);
+  --glass-border: rgba(216, 180, 254, 0.26);
+  --glass-border-outer: rgba(167, 139, 250, 0.22);
+  --glass-shadow: 0 24px 54px -16px rgba(8, 3, 18, 0.72), 0 4px 16px -4px rgba(8, 3, 18, 0.46);
+  --glass-inset: inset 0 1.2px 0.8px rgba(233, 213, 255, 0.26), inset 1px 0 1px rgba(233, 213, 255, 0.10), inset 0 -1.5px 2px rgba(0, 0, 0, 0.46);
+
+  --squircle-bg: linear-gradient(145deg, rgba(196, 181, 253, 0.24), rgba(38, 22, 64, 0.62));
+  --squircle-border: rgba(216, 180, 254, 0.36);
+  --squircle-shadow: 0 10px 24px -8px rgba(8, 3, 18, 0.68), inset 0 1.5px 1px rgba(233, 213, 255, 0.32), inset 0 -2px 3px rgba(0, 0, 0, 0.52);
+
+  --dock-bg: linear-gradient(135deg, rgba(36, 21, 60, 0.68) 0%, rgba(22, 12, 38, 0.52) 50%, rgba(40, 24, 66, 0.66) 100%);
+  --dock-pill-active: linear-gradient(145deg, rgba(216, 180, 254, 0.26), rgba(139, 92, 246, 0.20));
+  --dock-fab-bg: linear-gradient(145deg, rgba(192, 132, 252, 0.94), rgba(124, 58, 237, 0.94));
+
+  --ink-primary: #FAF5FF;
+  --ink-secondary: #D8C7EE;
+  --ink-muted: #A993C7;
+
+  --accent: #A78BFA;
+  --accent-strong: #C4B5FD;
+  --accent-soft: rgba(167, 139, 250, 0.22);
+  --accent-ink: #160A26;
+
+  --ring-track: rgba(216, 180, 254, 0.16);
+  --heatmap-empty: rgba(233, 213, 255, 0.11);
+  --heatmap-future: rgba(233, 213, 255, 0.05);
+
+  --dialog-bg: linear-gradient(150deg, rgba(30, 17, 50, 0.94), rgba(18, 10, 32, 0.92));
+  --input-bg: rgba(14, 7, 25, 0.78);
+  --input-border: rgba(196, 181, 253, 0.34);
+
+  --flame-card-bg: linear-gradient(135deg, rgba(28, 16, 42, 0.84) 0%, rgba(16, 10, 28, 0.76) 100%);
+  --flame-ring-bg: radial-gradient(circle at 38% 28%, rgba(255, 255, 255, 0.12), rgba(12, 6, 22, 0.76));
+
+  --status-green-text: #34D399;
+  --status-yellow-text: #FBBF24;
+  --status-red-text: #F87171;
+  --trophy-bg: rgba(251, 191, 36, 0.14);
+  --trophy-border: rgba(251, 191, 36, 0.38);
+  --trophy-ink: #FCD34D;
+}
