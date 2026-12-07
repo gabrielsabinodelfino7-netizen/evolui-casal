@@ -437,8 +437,8 @@ export function renderCoupleView({ data, ui, history }) {
   if (data.isDemoMode) {
     bannerHtml = `
       <div class="glass-card demo-banner">
-        <span class="demo-banner__text">Modo Demonstração de 18 semanas ativo. Os registros são de exemplo para visualizar o foguinho animado e os heatmaps.</span>
-        <button type="button" class="btn btn--primary btn--sm" data-action="reset-data">Zerar e Começar Nossos Dados Reais</button>
+        <span class="demo-banner__text">Modo Demonstração (somente local — seus dados reais na nuvem não são alterados).</span>
+        <button type="button" class="btn btn--primary btn--sm" data-action="reset-data">Voltar aos Nossos Dados Reais</button>
       </div>
     `;
   } else if (!hasData && !ui.demoBannerDismissed) {

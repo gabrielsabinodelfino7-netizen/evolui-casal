@@ -102,6 +102,7 @@ function renderHeaderAndChrome() {
 
   dom.root.setAttribute('data-theme', ui.activeTab);
   dom.root.setAttribute('data-mode', ui.colorMode);
+  dom.root.setAttribute('data-locked', ui.lockedUser ? 'false' : 'true');
 
   if (dom.metaThemeColor) {
     const color = THEME_COLORS[ui.colorMode]?.[ui.activeTab] || '#DDEEFB';
@@ -119,10 +120,10 @@ function renderHeaderAndChrome() {
 
   // Sync pill
   dom.cloudPillText.textContent = syncStatus.connected
-    ? `Nuvem · ${syncStatus.coupleId}`
-    : syncStatus.mode === 'configured'
-      ? 'Nuvem · Entrar'
-      : 'Local · Nuvem';
+    ? 'Nuvem · Ao vivo'
+    : syncStatus.connecting
+      ? 'Conectando…'
+      : 'Nuvem · Backup';
 
   // Date navigation
   const isToday = ui.selectedDateKey === todayKey;
@@ -185,54 +186,97 @@ function renderMain() {
    Modal Builders
    ========================================================================== */
 
-function openIdentityModal() {
+function isIosSafariNotStandalone() {
+  const ua = navigator.userAgent || '';
+  const isIos = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const standalone = Boolean(window.navigator.standalone) || window.matchMedia?.('(display-mode: standalone)')?.matches;
+  return isIos && !standalone;
+}
+
+function openIdentityModal(errorMsg = '') {
   const { data } = store.getState();
   const maleName = data.profiles.male.name;
   const femaleName = data.profiles.female.name;
   const body = document.getElementById('dialog-identity-body');
+  const existingInput = document.getElementById('identity-key-input');
+  if (existingInput) {
+    modalState.pendingKey = existingInput.value;
+  }
 
-  const renderChoiceContent = () => {
-    const selName = modalState.pendingIdentity === 'male' ? maleName : femaleName;
-    body.innerHTML = `
-      <div class="form-stack">
-        <p style="margin:0;font-size:0.9rem;color:var(--ink-secondary);line-height:1.5;">
-          Escolha quem está usando este aparelho. Por segurança, cada pessoa registra e edita <strong>apenas os próprios dados</strong> e não pode alterar o perfil durante o uso.
-        </p>
+  const selName = modalState.pendingIdentity === 'male' ? maleName : femaleName;
+  const busy = Boolean(modalState.unlockBusy);
+  const showIosTip = isIosSafariNotStandalone();
 
-        <div class="identity-grid">
-          <button
-            type="button"
-            class="identity-card identity-card--male ${modalState.pendingIdentity === 'male' ? 'is-selected' : ''}"
-            data-pick-identity="male"
-          >
-            <div class="identity-avatar identity-avatar--male">${escapeHtml(maleName.charAt(0).toUpperCase())}</div>
-            <div>
-              <div style="font-size:1.06rem;font-weight:800;">${escapeHtml(maleName)}</div>
-              <div style="font-size:0.76rem;color:var(--ink-secondary);margin-top:2px;">Perfil Masculino</div>
-            </div>
-          </button>
+  body.innerHTML = `
+    <form id="form-unlock-identity" class="form-stack">
+      <p style="margin:0;font-size:0.88rem;color:var(--ink-secondary);line-height:1.5;">
+        App privado do casal. Escolha quem está usando este aparelho e digite a <strong>Chave Secreta</strong> uma única vez (não precisa de e-mail). Cada pessoa só pode editar os próprios dados.
+      </p>
 
-          <button
-            type="button"
-            class="identity-card identity-card--female ${modalState.pendingIdentity === 'female' ? 'is-selected' : ''}"
-            data-pick-identity="female"
-          >
-            <div class="identity-avatar identity-avatar--female">${escapeHtml(femaleName.charAt(0).toUpperCase())}</div>
-            <div>
-              <div style="font-size:1.06rem;font-weight:800;">${escapeHtml(femaleName)}</div>
-              <div style="font-size:0.76rem;color:var(--ink-secondary);margin-top:2px;">Perfil Feminino</div>
-            </div>
-          </button>
+      ${
+        showIosTip
+          ? `
+        <div class="ios-install-tip">
+          <strong>Importante no iPhone:</strong> antes de digitar a chave, toque em <strong>Compartilhar (↑) → Adicionar à Tela de Início</strong> e abra o app pelo ícone instalado — assim o vínculo fica salvo direto no app!
         </div>
+      `
+          : ''
+      }
 
-        <button type="button" id="btn-confirm-identity" class="btn btn--primary" style="width:100%;padding:13px;">
-          Entrar como ${escapeHtml(selName)}
+      <div class="identity-grid">
+        <button
+          type="button"
+          class="identity-card identity-card--male ${modalState.pendingIdentity === 'male' ? 'is-selected' : ''}"
+          data-pick-identity="male"
+          ${busy ? 'disabled' : ''}
+        >
+          <div class="identity-avatar identity-avatar--male">${escapeHtml(maleName.charAt(0).toUpperCase())}</div>
+          <div>
+            <div style="font-size:1.06rem;font-weight:800;">${escapeHtml(maleName)}</div>
+            <div style="font-size:0.76rem;color:var(--ink-secondary);margin-top:2px;">Perfil Masculino</div>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          class="identity-card identity-card--female ${modalState.pendingIdentity === 'female' ? 'is-selected' : ''}"
+          data-pick-identity="female"
+          ${busy ? 'disabled' : ''}
+        >
+          <div class="identity-avatar identity-avatar--female">${escapeHtml(femaleName.charAt(0).toUpperCase())}</div>
+          <div>
+            <div style="font-size:1.06rem;font-weight:800;">${escapeHtml(femaleName)}</div>
+            <div style="font-size:0.76rem;color:var(--ink-secondary);margin-top:2px;">Perfil Feminino</div>
+          </div>
         </button>
       </div>
-    `;
-  };
 
-  renderChoiceContent();
+      <div class="field">
+        <label class="field__label" for="identity-key-input">Chave Secreta do Casal</label>
+        <input
+          id="identity-key-input"
+          class="input tabular-nums"
+          type="text"
+          required
+          autocomplete="off"
+          autocapitalize="characters"
+          spellcheck="false"
+          maxlength="32"
+          placeholder="XXXX-XXXX-XXXX-XXXX"
+          style="text-align:center;letter-spacing:0.12em;font-weight:800;text-transform:uppercase;"
+          value="${escapeHtml(modalState.pendingKey || '')}"
+          ${busy ? 'disabled' : ''}
+        />
+      </div>
+
+      ${errorMsg ? `<div class="key-error-msg" role="alert">${escapeHtml(errorMsg)}</div>` : ''}
+
+      <button type="submit" id="btn-confirm-identity" class="btn btn--primary" style="width:100%;padding:13px;" ${busy ? 'disabled' : ''}>
+        ${busy ? 'Verificando e sincronizando…' : `Entrar como ${escapeHtml(selName)}`}
+      </button>
+    </form>
+  `;
+
   if (!dom.identityDialog.open) {
     dom.identityDialog.showModal();
   }
@@ -587,79 +631,75 @@ function openSettingsModal() {
 }
 
 function openCloudModal() {
+  const { data, ui } = store.getState();
   const syncStatus = cloudSync.getStatus();
-  const savedConfigText = syncStatus.savedSettings?.config
-    ? JSON.stringify(syncStatus.savedSettings.config, null, 2)
-    : '';
-  const savedCoupleId = syncStatus.savedSettings?.coupleId || '';
+  const myName = ui.lockedUser ? data.profiles[ui.lockedUser].name : '';
 
   const body = document.getElementById('dialog-cloud-body');
   body.innerHTML = `
     <div class="form-stack">
-      <div class="preview-box" style="flex-direction:column;align-items:flex-start;">
-        <div style="font-size:0.78rem;color:var(--ink-secondary);font-weight:700;">Status da Sincronização</div>
-        <div style="font-size:0.95rem;font-weight:800;">${escapeHtml(syncStatus.message)}</div>
-        ${syncStatus.user ? `<div style="font-size:0.76rem;color:var(--ink-secondary);">Conta: ${escapeHtml(syncStatus.user.email || 'Sessão Anônima')} (${escapeHtml(syncStatus.user.uid.slice(0, 8))}…)</div>` : ''}
+      <div class="preview-box" style="flex-direction:column;align-items:flex-start;gap:4px;">
+        <div style="font-size:0.76rem;color:var(--ink-secondary);font-weight:700;">Firebase Cloud Firestore · ${escapeHtml(syncStatus.region)}</div>
+        <div style="font-size:0.96rem;font-weight:800;">${syncStatus.connected ? '🟢 ' : '🟡 '}${escapeHtml(syncStatus.message)}</div>
+        ${
+          ui.lockedUser
+            ? `<div style="font-size:0.76rem;color:var(--ink-secondary);">Aparelho travado em: <strong>${escapeHtml(myName)}</strong>${syncStatus.uid ? ` · ID ${escapeHtml(syncStatus.uid.slice(0, 8))}…` : ''}</div>`
+            : ''
+        }
       </div>
 
-      <form id="form-firebase-config" class="form-stack">
-        <div class="field">
-          <label class="field__label" for="fb-couple-id">Código da Sala do Casal (mesmo código nos 2 celulares)</label>
-          <input id="fb-couple-id" class="input" type="text" placeholder="ex: gabriel-fernanda-2026" value="${escapeHtml(savedCoupleId)}" />
-        </div>
-
-        <div class="field">
-          <label class="field__label" for="fb-config-text">firebaseConfig (JSON ou snippet copiado do Firebase Console)</label>
-          <textarea id="fb-config-text" class="textarea" rows="5" placeholder='{ "apiKey": "...", "authDomain": "...", "projectId": "...", "appId": "..." }'>${escapeHtml(savedConfigText)}</textarea>
-        </div>
-
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button type="submit" class="btn btn--primary btn--sm">Salvar Config Firebase</button>
-          ${syncStatus.savedSettings?.config ? `<button type="button" class="btn btn--glass btn--sm" id="btn-fb-clear">Desvincular Nuvem</button>` : ''}
-        </div>
-      </form>
-
       ${
-        syncStatus.mode !== 'local'
+        syncStatus.connected
           ? `
-        <div class="glass-subcard" style="padding:14px;display:flex;flex-direction:column;gap:10px;">
-          <div style="font-size:0.84rem;font-weight:800;">Autenticação da Sala</div>
-          <div style="font-size:0.74rem;color:var(--ink-secondary);">
-            Dica para iPhone (app na Tela de Início): prefira <strong>Login Rápido Anônimo</strong> ou <strong>E-mail/Senha</strong>, pois o Safari pode bloquear pop-ups do Google em tela cheia.
+        <div class="glass-subcard" style="padding:14px;display:flex;flex-direction:column;gap:8px;">
+          <div style="font-size:0.84rem;font-weight:800;">Sincronização Automática Ativa</div>
+          <div style="font-size:0.78rem;color:var(--ink-secondary);line-height:1.45;">
+            Todas as suas refeições, treinos e metas sincronizam em tempo real com o servidor seguro do Google em São Paulo. Somente os 2 aparelhos vinculados podem acessar esta sala.
           </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button type="button" class="btn btn--primary btn--sm" id="btn-auth-google">Entrar com Google</button>
-            <button type="button" class="btn btn--glass btn--sm" id="btn-auth-anon">Login Rápido Anônimo</button>
-            ${syncStatus.connected ? `<button type="button" class="btn btn--glass btn--sm" id="btn-sync-push">Enviar Dados Locais Agora</button>` : ''}
-            ${syncStatus.user ? `<button type="button" class="btn btn--glass btn--sm" id="btn-auth-signout">Sair</button>` : ''}
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:2px;">
+            <button type="button" class="btn btn--primary btn--sm" id="btn-sync-push" ${data.isDemoMode ? 'disabled' : ''}>Forçar envio dos meus dados</button>
           </div>
-          <form id="form-auth-email" class="form-grid-2" style="align-items:end;">
-            <div class="field">
-              <label class="field__label" for="auth-email">E-mail</label>
-              <input id="auth-email" class="input" type="email" placeholder="casal@email.com" />
-            </div>
-            <div class="field">
-              <label class="field__label" for="auth-pass">Senha</label>
-              <input id="auth-pass" class="input" type="password" minlength="6" placeholder="••••••" />
-            </div>
-            <button type="button" class="btn btn--glass btn--sm" id="btn-auth-email-login">Entrar E-mail</button>
-            <button type="button" class="btn btn--glass btn--sm" id="btn-auth-email-signup">Criar Conta E-mail</button>
-          </form>
         </div>
       `
-          : ''
+          : `
+        <form id="form-reconnect-cloud" class="glass-subcard form-stack" style="padding:14px;">
+          <div style="font-size:0.84rem;font-weight:800;">Reconectar este aparelho à nuvem</div>
+          <div style="font-size:0.76rem;color:var(--ink-secondary);">
+            Digite a Chave Secreta do Casal para vincular o perfil de <strong>${escapeHtml(myName)}</strong> ao Firestore.
+          </div>
+          <input
+            id="reconnect-key-input"
+            class="input tabular-nums"
+            type="text"
+            required
+            autocomplete="off"
+            autocapitalize="characters"
+            spellcheck="false"
+            maxlength="32"
+            placeholder="XXXX-XXXX-XXXX-XXXX"
+            style="text-align:center;letter-spacing:0.12em;font-weight:800;text-transform:uppercase;"
+          />
+          <button type="submit" class="btn btn--primary btn--sm">Reconectar Nuvem</button>
+        </form>
+      `
       }
 
       <div class="glass-subcard" style="padding:14px;display:flex;flex-direction:column;gap:10px;">
         <div style="font-size:0.84rem;font-weight:800;">Backup Manual JSON & Demonstração</div>
+        <div style="font-size:0.75rem;color:var(--ink-secondary);">
+          O modo demonstração é apenas visual e local — não altera os dados salvos na nuvem.
+        </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button type="button" class="btn btn--glass btn--sm" id="btn-export-json">Exportar Backup JSON</button>
           <label class="btn btn--glass btn--sm" style="cursor:pointer;">
             Importar Backup JSON
             <input id="input-import-json" type="file" accept=".json,application/json" hidden />
           </label>
-          <button type="button" class="btn btn--glass btn--sm" data-action="load-demo">Carregar Demo 18 Semanas</button>
-          <button type="button" class="btn btn--glass btn--sm" data-action="reset-data">Zerar Tudo</button>
+          ${
+            data.isDemoMode
+              ? `<button type="button" class="btn btn--primary btn--sm" data-action="reset-data">Sair da Demonstração</button>`
+              : `<button type="button" class="btn btn--glass btn--sm" data-action="load-demo">Ver Demo 18 Semanas</button>`
+          }
         </div>
       </div>
     </div>
@@ -751,15 +791,6 @@ document.addEventListener('click', (event) => {
   if (pickIdentityEl) {
     modalState.pendingIdentity = pickIdentityEl.dataset.pickIdentity;
     openIdentityModal();
-    return;
-  }
-
-  if (event.target.closest('#btn-confirm-identity')) {
-    const slot = modalState.pendingIdentity;
-    const { data } = store.getState();
-    store.lockUserOnce(slot);
-    dom.identityDialog.close();
-    showToast(`Bem-vindo(a), ${data.profiles[slot].name}! Seus registros estão prontos.`);
     return;
   }
 
@@ -868,9 +899,10 @@ document.addEventListener('click', (event) => {
       return;
     }
     if (action === 'reset-data') {
+      const wasDemo = store.getState().data.isDemoMode;
       store.resetAllData();
       dom.cloudDialog.close();
-      showToast('Dados zerados. Prontos para começar do zero.');
+      showToast(wasDemo ? 'De volta aos seus dados reais.' : 'Seus registros locais foram limpos.');
       return;
     }
     if (action === 'dismiss-demo-banner') {
@@ -1075,17 +1107,43 @@ document.addEventListener('submit', async (event) => {
     return;
   }
 
-  if (event.target.id === 'form-firebase-config') {
+  if (event.target.id === 'form-unlock-identity') {
     event.preventDefault();
-    const rawConfig = document.getElementById('fb-config-text').value;
-    const rawCoupleId = document.getElementById('fb-couple-id').value;
+    if (modalState.unlockBusy) return;
+    const slot = modalState.pendingIdentity;
+    const keyInput = document.getElementById('identity-key-input');
+    const rawKey = keyInput ? keyInput.value : '';
+    modalState.pendingKey = rawKey;
+    modalState.unlockBusy = true;
+    openIdentityModal('');
     try {
-      await cloudSync.saveConfigAndConnect(rawConfig, rawCoupleId);
-      openCloudModal();
-      showToast('Configuração Firebase salva! Agora escolha um método de login.');
+      await cloudSync.unlockWithCoupleKey(slot, rawKey);
+      modalState.unlockBusy = false;
+      modalState.pendingKey = '';
+      store.lockUserOnce(slot);
+      dom.identityDialog.close();
+      const { data } = store.getState();
+      showToast(`Bem-vindo(a), ${data.profiles[slot].name}! Nuvem sincronizada.`);
     } catch (err) {
-      showToast(err.message);
+      modalState.unlockBusy = false;
+      openIdentityModal(err.message || 'Chave inválida. Tente novamente.');
     }
+    return;
+  }
+
+  if (event.target.id === 'form-reconnect-cloud') {
+    event.preventDefault();
+    const slot = store.getState().ui.lockedUser;
+    if (!slot) return;
+    const rawKey = document.getElementById('reconnect-key-input')?.value || '';
+    try {
+      await cloudSync.unlockWithCoupleKey(slot, rawKey);
+      openCloudModal();
+      showToast('Reconectado à nuvem em tempo real!');
+    } catch (err) {
+      showToast(err.message || 'Não foi possível reconectar.');
+    }
+    return;
   }
 });
 
@@ -1093,35 +1151,9 @@ document.addEventListener('submit', async (event) => {
 dom.cloudDialog.addEventListener('click', async (event) => {
   const id = event.target.id;
   try {
-    if (id === 'btn-fb-clear') {
-      await cloudSync.clearCloudConfig();
-      openCloudModal();
-      showToast('Nuvem desvinculada. App voltou para o modo local.');
-    } else if (id === 'btn-auth-anon') {
-      await cloudSync.signInAnonymous();
-      openCloudModal();
-      showToast('Conectado anonimamente à sala do casal!');
-    } else if (id === 'btn-auth-google') {
-      await cloudSync.signInGoogle();
-      openCloudModal();
-      showToast('Conectado com Google!');
-    } else if (id === 'btn-auth-email-login' || id === 'btn-auth-email-signup') {
-      const email = document.getElementById('auth-email').value.trim();
-      const pass = document.getElementById('auth-pass').value;
-      if (!email || pass.length < 6) {
-        showToast('Informe um e-mail válido e senha com ao menos 6 caracteres.');
-        return;
-      }
-      await cloudSync.signInEmail(email, pass, id === 'btn-auth-email-signup');
-      openCloudModal();
-      showToast('Autenticação realizada!');
-    } else if (id === 'btn-sync-push') {
-      await cloudSync.pushLocalStateNow();
-      showToast('Dados locais enviados para o Firestore!');
-    } else if (id === 'btn-auth-signout') {
-      await cloudSync.signOutCloud();
-      openCloudModal();
-      showToast('Sessão encerrada.');
+    if (id === 'btn-sync-push') {
+      await cloudSync.pushOwnSlotNow();
+      showToast('Seus dados foram sincronizados com o Firebase!');
     } else if (id === 'btn-export-json') {
       const blob = new Blob([store.exportBackupJson()], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -1133,7 +1165,7 @@ dom.cloudDialog.addEventListener('click', async (event) => {
       showToast('Backup JSON baixado!');
     }
   } catch (err) {
-    showToast(err.message || 'Erro na operação Firebase.');
+    showToast(err.message || 'Erro na operação da nuvem.');
   }
 });
 
@@ -1159,7 +1191,7 @@ if ('serviceWorker' in navigator) {
 }
 
 renderMain();
-cloudSync.autoInitIfConfigured();
+cloudSync.autoReconnectIfUnlocked();
 
 if (!store.getState().ui.lockedUser) {
   openIdentityModal();

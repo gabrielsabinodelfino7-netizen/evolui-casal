@@ -2,6 +2,7 @@ import { addDays, getLocalDateKey, uid } from './utils.js';
 import { calculateDailyTargets, emptyDayRecord, estimateWorkoutKcal } from './engine.js';
 
 const STORAGE_STATE_KEY = 'evolui_casal_v1';
+const STORAGE_REAL_BACKUP_KEY = 'evolui_casal_real_before_demo_v1';
 const STORAGE_UI_KEY = 'evolui_casal_ui_v2';
 const STORAGE_LOCKED_USER_KEY = 'evolui_casal_locked_user_v1';
 
@@ -469,25 +470,72 @@ export function createAppStore() {
       };
       persistData();
       broadcastUpdate();
-      notify({ type: 'fullSync', data });
+      notify({ type: 'syncOwnSlot', data });
     },
 
-    resetAllData() {
-      data = createEmptyDataState();
-      ui = { ...ui, selectedDateKey: getLocalDateKey(), demoBannerDismissed: false };
+    exitDemoMode() {
+      try {
+        const saved = localStorage.getItem(STORAGE_REAL_BACKUP_KEY);
+        localStorage.removeItem(STORAGE_REAL_BACKUP_KEY);
+        if (saved) {
+          data = JSON.parse(saved);
+          data.isDemoMode = false;
+        } else {
+          data = createEmptyDataState();
+        }
+      } catch {
+        data = createEmptyDataState();
+      }
+      ui = { ...ui, selectedDateKey: getLocalDateKey() };
       persistData();
       persistUi();
       broadcastUpdate();
-      notify({ type: 'fullSync', data });
+      notify(null);
+    },
+
+    resetOwnSlotData() {
+      const slot = ui.lockedUser;
+      if (!slot) return false;
+      if (data.isDemoMode) {
+        this.exitDemoMode();
+        return true;
+      }
+      data = {
+        ...data,
+        days: {
+          ...data.days,
+          [slot]: {}
+        }
+      };
+      ui = { ...ui, selectedDateKey: getLocalDateKey() };
+      persistData();
+      persistUi();
+      broadcastUpdate();
+      return true;
+    },
+
+    resetAllData() {
+      if (data.isDemoMode) {
+        this.exitDemoMode();
+        return;
+      }
+      this.resetOwnSlotData();
     },
 
     /**
-     * Seeds 18 weeks of realistic couple recomposition history calibrated so:
+     * Seeds 18 weeks of local-only demo history (backs up real data first; never pushed to Firestore).
      * - Couple green streak = 17 days (Brasa viva -> next Chama branca on day 18, falta 1!)
      * - Gabriel green streak = 13 days (Brasa viva)
      * - Fernanda green streak = 8 days (Chama laranja)
      */
     loadDemoData18Weeks(todayKey = getLocalDateKey()) {
+      if (!data.isDemoMode) {
+        try {
+          localStorage.setItem(STORAGE_REAL_BACKUP_KEY, JSON.stringify(data));
+        } catch {
+          // Ignore storage quota
+        }
+      }
       const demo = createEmptyDataState();
       demo.isDemoMode = true;
       demo.profiles.male.name = 'Gabriel';

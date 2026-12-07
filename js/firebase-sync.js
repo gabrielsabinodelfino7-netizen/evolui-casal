@@ -1,89 +1,99 @@
 import { addDays, getLocalDateKey } from './utils.js';
 
-const STORAGE_FB_KEY = 'evolui_casal_firebase_v1';
+const STORAGE_ROOM_KEY = 'evolui_casal_firebase_room_v2';
 const FIREBASE_VERSION = '11.4.0';
 
 /**
- * Parses either raw JSON or a JS snippet copied directly from Firebase Console
- * (`const firebaseConfig = { apiKey: "...", ... };`).
+ * Public client configuration for Firebase project `evolui-casal-79cb-cb4cc`.
+ * Note: In Firebase Web apps, apiKey/appId only identify the project;
+ * all privacy and access control are enforced server-side by Anonymous Auth + Firestore Security Rules.
  */
-export function parseFirebaseConfigInput(rawText) {
-  const trimmed = String(rawText || '').trim();
-  if (!trimmed) {
-    throw new Error('Cole o objeto firebaseConfig do Firebase Console.');
-  }
+export const DEFAULT_FIREBASE_CONFIG = {
+  apiKey: 'AIzaSyCKM45eVMDOQyp2yBhdE1a3Hq7aJwAs5-Q',
+  authDomain: 'evolui-casal-79cb-cb4cc.firebaseapp.com',
+  projectId: 'evolui-casal-79cb-cb4cc',
+  storageBucket: 'evolui-casal-79cb-cb4cc.firebasestorage.app',
+  messagingSenderId: '920212810724',
+  appId: '1:920212810724:web:033db066b7f118e490b5f1'
+};
 
-  const start = trimmed.indexOf('{');
-  const end = trimmed.lastIndexOf('}');
-  if (start === -1 || end === -1 || end <= start) {
-    throw new Error('Formato inválido. Cole o bloco { apiKey: "...", projectId: "..." }.');
-  }
-
-  let body = trimmed.slice(start, end + 1);
-  // Remove line comments and trailing commas before converting JS object keys to JSON
-  body = body
-    .replace(/\/\/.*$/gm, '')
-    .replace(/,\s*([}\]])/g, '$1')
-    .replace(/([{,]\s*)([a-zA-Z0-9_]+)\s*:/g, '$1"$2":')
-    .replace(/'([^'\\]*(\\.[^'\\]*)*)'/g, '"$1"');
-
-  const config = JSON.parse(body);
-  if (!config.apiKey || !config.projectId) {
-    throw new Error('O firebaseConfig precisa conter ao menos apiKey e projectId.');
-  }
-  return config;
+export function normalizeCoupleKey(rawKey) {
+  return String(rawKey || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
 }
 
-export function sanitizeCoupleId(rawId) {
-  const clean = String(rawId || '')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-|-$/g, '')
-    .slice(0, 40);
-  if (clean.length < 4) {
-    throw new Error('O Código do Casal precisa ter pelo menos 4 caracteres (letras, números ou hífen).');
+async function sha256Hex(text) {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error('Abra o app em HTTPS (ou localhost) para usar a criptografia de segurança.');
   }
-  return clean;
+  const data = new TextEncoder().encode(text);
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+/**
+ * Deterministically derives a 128-bit unguessable Firestore document ID from the couple's secret key.
+ * The secret key itself is never stored in GitHub, Firestore, or localStorage.
+ */
+export async function deriveRoomIdFromKey(rawKey) {
+  const normalized = normalizeCoupleKey(rawKey);
+  if (normalized.length < 12) {
+    throw new Error('Digite a Chave do Casal completa (16 caracteres).');
+  }
+  const hash = await sha256Hex(`evolui-casal-room-v1::${normalized}`);
+  return `r_${hash.slice(0, 32)}`;
+}
+
+function loadSavedRoom() {
+  try {
+    const raw = localStorage.getItem(STORAGE_ROOM_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed.roomId === 'string' &&
+      /^r_[a-f0-9]{32}$/.test(parsed.roomId) &&
+      (parsed.slot === 'male' || parsed.slot === 'female')
+    ) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function saveRoom(roomId, slot) {
+  try {
+    localStorage.setItem(STORAGE_ROOM_KEY, JSON.stringify({ roomId, slot }));
+  } catch {
+    // Ignore storage error
+  }
 }
 
 export function createFirebaseSync(store) {
-  let savedSettings = loadSettings();
+  let savedRoom = loadSavedRoom();
   let status = {
-    mode: savedSettings.config ? 'configured' : 'local',
     connected: false,
-    user: null,
-    coupleId: savedSettings.coupleId || '',
-    message: savedSettings.config ? 'Pronto para autenticar' : 'Modo local ativo (sem nuvem configurada)'
+    connecting: false,
+    region: 'São Paulo',
+    projectId: DEFAULT_FIREBASE_CONFIG.projectId,
+    uid: '',
+    slot: savedRoom?.slot || '',
+    message: savedRoom ? 'Reconectando à nuvem…' : 'Aguardando Chave do Casal'
   };
 
   let sdk = null;
   let app = null;
   let auth = null;
   let db = null;
-  let unsubAuth = null;
   let unsubProfiles = null;
   let unsubDays = null;
   const statusListeners = new Set();
-
-  function loadSettings() {
-    try {
-      const raw = localStorage.getItem(STORAGE_FB_KEY);
-      return raw ? JSON.parse(raw) : { config: null, coupleId: '' };
-    } catch {
-      return { config: null, coupleId: '' };
-    }
-  }
-
-  function saveSettings(next) {
-    savedSettings = next;
-    try {
-      localStorage.setItem(STORAGE_FB_KEY, JSON.stringify(next));
-    } catch {
-      // Ignore storage error
-    }
-  }
 
   function emitStatus(patch) {
     status = { ...status, ...patch };
@@ -92,8 +102,8 @@ export function createFirebaseSync(store) {
     }
   }
 
-  async function ensureSdk() {
-    if (sdk) return sdk;
+  async function ensureFirebase() {
+    if (db && auth && sdk) return { sdk, auth, db };
     const base = `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}`;
     const [appMod, authMod, fsMod] = await Promise.all([
       import(`${base}/firebase-app.js`),
@@ -101,10 +111,14 @@ export function createFirebaseSync(store) {
       import(`${base}/firebase-firestore.js`)
     ]);
     sdk = { appMod, authMod, fsMod };
-    return sdk;
+    const apps = appMod.getApps();
+    app = apps.length > 0 ? apps[0] : appMod.initializeApp(DEFAULT_FIREBASE_CONFIG);
+    auth = authMod.getAuth(app);
+    db = fsMod.getFirestore(app);
+    return { sdk, auth, db };
   }
 
-  function clearFirestoreListeners() {
+  function clearListeners() {
     if (unsubProfiles) {
       unsubProfiles();
       unsubProfiles = null;
@@ -162,59 +176,109 @@ export function createFirebaseSync(store) {
     };
   }
 
-  async function joinOrCreateCoupleRoom(coupleId, user) {
-    const { doc, getDoc, setDoc, updateDoc, arrayUnion, serverTimestamp } = sdk.fsMod;
-    const coupleRef = doc(db, 'couples', coupleId);
-    const snap = await getDoc(coupleRef);
+  function mapFirestoreError(err, fallbackSlot) {
+    const code = err?.code || '';
+    if (code === 'permission-denied') {
+      return 'Chave do casal inválida ou os 2 aparelhos já estão vinculados.';
+    }
+    if (code === 'unavailable' || code === 'network-request-failed') {
+      return 'Sem conexão com a internet. Verifique o sinal e tente novamente.';
+    }
+    if (err?.message && !err.message.startsWith('FirebaseError')) {
+      return err.message;
+    }
+    const label = fallbackSlot === 'female' ? 'Fernanda' : 'Gabriel';
+    return `Não foi possível vincular o perfil de ${label}. Verifique a chave e tente novamente.`;
+  }
 
-    if (!snap.exists()) {
-      await setDoc(coupleRef, {
-        coupleName: 'Evolui Casal',
-        memberUids: [user.uid],
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp()
-      });
-    } else {
-      const existing = snap.data()?.memberUids || [];
-      if (!existing.includes(user.uid)) {
-        if (existing.length >= 2) {
-          throw new Error('Esta sala do casal já possui 2 contas vinculadas.');
-        }
-        await updateDoc(coupleRef, {
-          memberUids: arrayUnion(user.uid),
+  async function claimCoupleSlot(roomId, slot, user) {
+    const { doc, runTransaction, serverTimestamp } = sdk.fsMod;
+    const coupleRef = doc(db, 'couples', roomId);
+    const ownerField = slot === 'female' ? 'femaleUid' : 'maleUid';
+    const otherField = slot === 'female' ? 'maleUid' : 'femaleUid';
+    const slotName = slot === 'female' ? 'Fernanda' : 'Gabriel';
+
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(coupleRef);
+      if (!snap.exists()) {
+        tx.set(coupleRef, {
+          coupleName: 'Evolui Casal',
+          memberUids: [user.uid],
+          maleUid: slot === 'male' ? user.uid : '',
+          femaleUid: slot === 'female' ? user.uid : '',
+          createdAt: serverTimestamp(),
           updatedAt: serverTimestamp()
         });
+        return;
       }
+
+      const data = snap.data() || {};
+      if (data[ownerField] === user.uid) {
+        return; // Already claimed by this device
+      }
+      if (data[ownerField] && data[ownerField] !== user.uid) {
+        throw new Error(`O perfil de ${slotName} já está vinculado a outro aparelho.`);
+      }
+      if (data[otherField] === user.uid) {
+        throw new Error('Este aparelho já está vinculado ao outro perfil do casal.');
+      }
+
+      const existingMembers = Array.isArray(data.memberUids) ? data.memberUids : [];
+      if (existingMembers.length >= 2) {
+        throw new Error('A sala privada do casal já possui 2 aparelhos vinculados.');
+      }
+
+      const nextMembers = existingMembers.includes(user.uid)
+        ? existingMembers
+        : [...existingMembers, user.uid];
+
+      tx.update(coupleRef, {
+        [ownerField]: user.uid,
+        memberUids: nextMembers,
+        updatedAt: serverTimestamp()
+      });
+    });
+  }
+
+  async function ensureOwnProfileExists(roomId, slot, user) {
+    const { doc, getDoc, setDoc } = sdk.fsMod;
+    const pRef = doc(db, 'couples', roomId, 'profiles', slot);
+    const snap = await getDoc(pRef);
+    if (!snap.exists()) {
+      const { data } = store.getState();
+      await setDoc(pRef, sanitizeProfileForFirestore(data.profiles[slot], user.uid));
     }
   }
 
-  async function subscribeCoupleRoom(coupleId, user) {
-    clearFirestoreListeners();
+  function startListeners(roomId, slot, user) {
+    clearListeners();
     const { collection, query, where, onSnapshot } = sdk.fsMod;
 
-    await joinOrCreateCoupleRoom(coupleId, user);
-
-    const profilesCol = collection(db, 'couples', coupleId, 'profiles');
+    const profilesCol = collection(db, 'couples', roomId, 'profiles');
     unsubProfiles = onSnapshot(
       profilesCol,
       (snapshot) => {
+        if (store.getState().data.isDemoMode) return;
         snapshot.forEach((docSnap) => {
-          const slot = docSnap.id;
-          if (slot === 'male' || slot === 'female') {
-            store.applyRemoteProfile(slot, docSnap.data());
+          const docSlot = docSnap.id;
+          if (docSlot === 'male' || docSlot === 'female') {
+            store.applyRemoteProfile(docSlot, docSnap.data());
           }
         });
       },
-      (err) => emitStatus({ connected: false, message: `Erro perfis: ${err.message}` })
+      (err) => {
+        emitStatus({ connected: false, message: `Sincronização pausada (${err.code || 'erro'})` });
+      }
     );
 
     const cutoffDate = addDays(getLocalDateKey(), -365);
-    const daysCol = collection(db, 'couples', coupleId, 'days');
+    const daysCol = collection(db, 'couples', roomId, 'days');
     const daysQuery = query(daysCol, where('dateKey', '>=', cutoffDate));
 
     unsubDays = onSnapshot(
       daysQuery,
       (snapshot) => {
+        if (store.getState().data.isDemoMode) return;
         snapshot.docChanges().forEach((change) => {
           if (change.type === 'added' || change.type === 'modified') {
             const payload = change.doc.data();
@@ -224,93 +288,50 @@ export function createFirebaseSync(store) {
           }
         });
       },
-      (err) => emitStatus({ connected: false, message: `Erro dias: ${err.message}` })
+      (err) => {
+        emitStatus({ connected: false, message: `Sincronização pausada (${err.code || 'erro'})` });
+      }
     );
 
     emitStatus({
-      mode: 'cloud',
       connected: true,
-      coupleId,
-      user: { uid: user.uid, email: user.email || '', isAnonymous: user.isAnonymous },
-      message: `Nuvem sincronizada (${coupleId})`
-    });
-  }
-
-  async function initFirebase(config, coupleId) {
-    await ensureSdk();
-    const { getApps, initializeApp, deleteApp } = sdk.appMod;
-    const { getAuth, onAuthStateChanged } = sdk.authMod;
-    const { getFirestore } = sdk.fsMod;
-
-    if (unsubAuth) {
-      unsubAuth();
-      unsubAuth = null;
-    }
-    clearFirestoreListeners();
-
-    const existingApps = getApps();
-    for (const oldApp of existingApps) {
-      await deleteApp(oldApp);
-    }
-
-    app = initializeApp(config);
-    auth = getAuth(app);
-    db = getFirestore(app);
-
-    unsubAuth = onAuthStateChanged(auth, async (user) => {
-      if (!user) {
-        clearFirestoreListeners();
-        emitStatus({
-          mode: 'configured',
-          connected: false,
-          user: null,
-          coupleId,
-          message: 'Faça login para sincronizar com o parceiro'
-        });
-        return;
-      }
-
-      try {
-        await subscribeCoupleRoom(coupleId, user);
-      } catch (err) {
-        emitStatus({
-          mode: 'configured',
-          connected: false,
-          user: { uid: user.uid, email: user.email || '', isAnonymous: user.isAnonymous },
-          coupleId,
-          message: err.message || 'Não foi possível entrar na sala do casal.'
-        });
-      }
+      connecting: false,
+      uid: user.uid,
+      slot,
+      message: 'Sincronizado em tempo real (São Paulo)'
     });
   }
 
   async function pushMutation(mutation) {
-    if (!status.connected || !db || !auth?.currentUser || !savedSettings.coupleId) return;
+    const { data, ui } = store.getState();
+    if (data.isDemoMode) return; // Never push fake demo data to cloud
+    if (!status.connected || !db || !auth?.currentUser || !savedRoom?.roomId) return;
+
+    const mySlot = ui.lockedUser;
+    if (!mySlot) return;
+
     const { doc, setDoc } = sdk.fsMod;
-    const coupleId = savedSettings.coupleId;
+    const roomId = savedRoom.roomId;
     const userUid = auth.currentUser.uid;
 
     try {
-      if (mutation.type === 'profile') {
-        const ref = doc(db, 'couples', coupleId, 'profiles', mutation.slot);
-        await setDoc(ref, sanitizeProfileForFirestore(mutation.profile, userUid), { merge: true });
-      } else if (mutation.type === 'day') {
-        const docId = `${mutation.slot}_${mutation.dateKey}`;
-        const ref = doc(db, 'couples', coupleId, 'days', docId);
-        await setDoc(ref, sanitizeDayForFirestore(mutation.slot, mutation.dateKey, mutation.day, userUid));
-      } else if (mutation.type === 'fullSync' && mutation.data) {
-        for (const slot of ['male', 'female']) {
-          const pRef = doc(db, 'couples', coupleId, 'profiles', slot);
-          await setDoc(pRef, sanitizeProfileForFirestore(mutation.data.profiles[slot], userUid), { merge: true });
-          const entries = Object.entries(mutation.data.days[slot] || {});
-          for (const [dateKey, day] of entries) {
-            const dRef = doc(db, 'couples', coupleId, 'days', `${slot}_${dateKey}`);
-            await setDoc(dRef, sanitizeDayForFirestore(slot, dateKey, day, userUid));
-          }
+      if (mutation.type === 'profile' && mutation.slot === mySlot) {
+        const ref = doc(db, 'couples', roomId, 'profiles', mySlot);
+        await setDoc(ref, sanitizeProfileForFirestore(mutation.profile, userUid));
+      } else if (mutation.type === 'day' && mutation.slot === mySlot) {
+        const ref = doc(db, 'couples', roomId, 'days', `${mySlot}_${mutation.dateKey}`);
+        await setDoc(ref, sanitizeDayForFirestore(mySlot, mutation.dateKey, mutation.day, userUid));
+      } else if (mutation.type === 'syncOwnSlot' && mutation.data) {
+        const pRef = doc(db, 'couples', roomId, 'profiles', mySlot);
+        await setDoc(pRef, sanitizeProfileForFirestore(mutation.data.profiles[mySlot], userUid));
+        const entries = Object.entries(mutation.data.days[mySlot] || {});
+        for (const [dateKey, day] of entries) {
+          const dRef = doc(db, 'couples', roomId, 'days', `${mySlot}_${dateKey}`);
+          await setDoc(dRef, sanitizeDayForFirestore(mySlot, dateKey, day, userUid));
         }
       }
     } catch (err) {
-      emitStatus({ message: `Falha ao enviar para nuvem: ${err.message}` });
+      emitStatus({ message: `Erro ao sincronizar: ${err.code || err.message}` });
     }
   }
 
@@ -318,9 +339,18 @@ export function createFirebaseSync(store) {
     pushMutation(mutation);
   });
 
+  function waitForAuthUser(authInstance) {
+    return new Promise((resolve) => {
+      const unsub = sdk.authMod.onAuthStateChanged(authInstance, (user) => {
+        unsub();
+        resolve(user);
+      });
+    });
+  }
+
   return {
     getStatus() {
-      return { ...status, savedSettings };
+      return { ...status, hasSavedRoom: Boolean(savedRoom) };
     },
 
     subscribeStatus(fn) {
@@ -328,66 +358,91 @@ export function createFirebaseSync(store) {
       return () => statusListeners.delete(fn);
     },
 
-    async autoInitIfConfigured() {
-      if (savedSettings.config && savedSettings.coupleId) {
-        try {
-          await initFirebase(savedSettings.config, savedSettings.coupleId);
-        } catch (err) {
-          emitStatus({ connected: false, message: `Configuração Firebase: ${err.message}` });
+    async unlockWithCoupleKey(slot, rawKey) {
+      if (slot !== 'male' && slot !== 'female') {
+        throw new Error('Escolha Gabriel ou Fernanda.');
+      }
+      emitStatus({ connecting: true, message: 'Verificando chave secreta…' });
+      try {
+        const roomId = await deriveRoomIdFromKey(rawKey);
+        await ensureFirebase();
+
+        let user = auth.currentUser || (await waitForAuthUser(auth));
+        if (!user) {
+          const cred = await sdk.authMod.signInAnonymously(auth);
+          user = cred.user;
         }
+
+        await claimCoupleSlot(roomId, slot, user);
+        saveRoom(roomId, slot);
+        savedRoom = { roomId, slot };
+
+        await ensureOwnProfileExists(roomId, slot, user);
+        startListeners(roomId, slot, user);
+        return { roomId, slot, uid: user.uid };
+      } catch (err) {
+        const friendly = mapFirestoreError(err, slot);
+        emitStatus({ connected: false, connecting: false, message: friendly });
+        throw new Error(friendly);
       }
     },
 
-    async saveConfigAndConnect(rawConfigText, rawCoupleId) {
-      const config = parseFirebaseConfigInput(rawConfigText);
-      const coupleId = sanitizeCoupleId(rawCoupleId);
-      saveSettings({ config, coupleId });
-      await initFirebase(config, coupleId);
-      return { config, coupleId };
-    },
+    async autoReconnectIfUnlocked() {
+      const { ui } = store.getState();
+      if (!ui.lockedUser || !savedRoom?.roomId) {
+        emitStatus({
+          connected: false,
+          connecting: false,
+          message: ui.lockedUser ? 'Modo local (sem nuvem vinculada)' : 'Aguardando Chave do Casal'
+        });
+        return;
+      }
 
-    async signInAnonymous() {
-      if (!auth) throw new Error('Salve a configuração do Firebase primeiro.');
-      await sdk.authMod.signInAnonymously(auth);
-    },
+      emitStatus({ connecting: true, message: 'Reconectando ao Firebase…' });
+      try {
+        await ensureFirebase();
+        let user = auth.currentUser || (await waitForAuthUser(auth));
+        if (!user) {
+          emitStatus({
+            connected: false,
+            connecting: false,
+            message: 'Sessão expirada neste aparelho. Abra Nuvem para reconectar.'
+          });
+          return;
+        }
 
-    async signInGoogle() {
-      if (!auth) throw new Error('Salve a configuração do Firebase primeiro.');
-      const provider = new sdk.authMod.GoogleAuthProvider();
-      await sdk.authMod.signInWithPopup(auth, provider);
-    },
+        const { doc, getDoc } = sdk.fsMod;
+        const snap = await getDoc(doc(db, 'couples', savedRoom.roomId));
+        if (!snap.exists()) {
+          emitStatus({ connected: false, connecting: false, message: 'Sala não encontrada na nuvem.' });
+          return;
+        }
+        const members = snap.data()?.memberUids || [];
+        if (!members.includes(user.uid)) {
+          emitStatus({
+            connected: false,
+            connecting: false,
+            message: 'Aparelho não autorizado nesta sala.'
+          });
+          return;
+        }
 
-    async signInEmail(email, password, createAccount = false) {
-      if (!auth) throw new Error('Salve a configuração do Firebase primeiro.');
-      if (createAccount) {
-        await sdk.authMod.createUserWithEmailAndPassword(auth, email, password);
-      } else {
-        await sdk.authMod.signInWithEmailAndPassword(auth, email, password);
+        startListeners(savedRoom.roomId, ui.lockedUser, user);
+      } catch (err) {
+        emitStatus({
+          connected: false,
+          connecting: false,
+          message: mapFirestoreError(err, ui.lockedUser)
+        });
       }
     },
 
-    async pushLocalStateNow() {
+    async pushOwnSlotNow() {
       const { data } = store.getState();
-      await pushMutation({ type: 'fullSync', data });
-    },
-
-    async signOutCloud() {
-      if (auth) {
-        await sdk.authMod.signOut(auth);
+      if (data.isDemoMode) {
+        throw new Error('Saia do Modo Demonstração antes de enviar dados para a nuvem.');
       }
-      clearFirestoreListeners();
-    },
-
-    async clearCloudConfig() {
-      await this.signOutCloud();
-      saveSettings({ config: null, coupleId: '' });
-      emitStatus({
-        mode: 'local',
-        connected: false,
-        user: null,
-        coupleId: '',
-        message: 'Modo local ativo (sem nuvem configurada)'
-      });
+      await pushMutation({ type: 'syncOwnSlot', data });
     }
   };
 }
