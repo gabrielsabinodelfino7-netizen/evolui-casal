@@ -39,6 +39,35 @@ button {
   display: none !important;
 }
 
+/* Privacy Blur Lock: hides dashboard behind Liquid Glass while device is not unlocked */
+html[data-locked="true"] .app-shell,
+html[data-locked="true"] .bottom-dock,
+html[data-locked="true"] .desktop-fab-wrap {
+  filter: blur(18px);
+  opacity: 0.22;
+  pointer-events: none;
+  user-select: none;
+}
+
+.ios-install-tip {
+  padding: 11px 13px;
+  border-radius: 15px;
+  background: var(--accent-soft);
+  border: 1px solid var(--glass-border);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--ink-primary);
+}
+
+.key-error-msg {
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: var(--status-red-soft);
+  color: var(--status-red-text);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }

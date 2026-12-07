@@ -4,19 +4,25 @@ rules_version = '2';
 // Assumed Data Model
 // ===============================================================
 //
-// This security rules file assumes the following data structures:
+// Zero-email, private cryptographic access-key model (Firebase Anonymous Auth).
+// The client deterministically derives a 128-bit `coupleId` matching
+// `^r_[a-f0-9]{32}$` from an 80-bit secret key (never stored in GitHub or Firestore).
+// Only the single couple room whose SHA-256 hex digest matches the public-safe
+// double-hash constant below is authorized server-side.
 //
 // Collection: couples
-// Document ID: {coupleId} matching ^[a-z0-9_-]{4,40}$
-// Fields:
-//   - coupleName: string (required, 1..60 chars) - display name for the couple room (no PII)
-//   - memberUids: list of strings (required, 1..2 unique uids, each 1..128 chars) - authorized partners
+// Document ID: {coupleId} matching ^r_[a-f0-9]{32}$ with allowlisted SHA-256 digest
+// Fields (exact 6 fields required; no extraneous keys):
+//   - coupleName: string (required, immutable, 1..60 chars) - display name (no PII)
+//   - memberUids: list of strings (required, 1..2 distinct uids, each 1..128 chars) - authorized partners
+//   - maleUid: string (required, 0..128 chars; '' until claimed, immutable once claimed) - Gabriel's device UID
+//   - femaleUid: string (required, 0..128 chars; '' until claimed, immutable once claimed) - Fernanda's device UID
 //   - createdAt: timestamp (required, immutable, == request.time on create) - room creation time
 //   - updatedAt: timestamp (required, == request.time on create/update) - last room metadata update
 //
 // Subcollection: couples/{coupleId}/profiles
 // Document ID: {slot} in ['male', 'female']
-// Fields:
+// Fields (exact 16 fields required; no extraneous keys; no PII):
 //   - name: string (required, 1..40 chars)
 //   - sex: string (required, in ['male', 'female'])
 //   - age: number (required, 12..120)
@@ -32,82 +38,96 @@ rules_version = '2';
 //   - allowYellowInStreak: bool (required)
 //   - maxShields: number (required, 1..10)
 //   - updatedAt: timestamp (required, == request.time)
-//   - updatedByUid: string (required, == request.auth.uid)
+//   - updatedByUid: string (required, 1..128 chars, == request.auth.uid)
 //
 // Subcollection: couples/{coupleId}/days
 // Document ID: {dayDocId} matching ^(male|female)_\d{4}-\d{2}-\d{2}$
-// Fields:
-//   - slot: string (required, in ['male', 'female'])
-//   - dateKey: string (required, matches ^\d{4}-\d{2}-\d{2}$, dayDocId == slot + '_' + dateKey)
+// Fields (exact 8 fields required; no extraneous keys):
+//   - slot: string (required, immutable, in ['male', 'female'])
+//   - dateKey: string (required, immutable, YYYY-MM-DD, dayDocId == slot + '_' + dateKey)
 //   - isRestDay: bool (required)
 //   - usedFreeMeal: bool (required)
-//   - meals: list (required, size <= 40)
-//   - workouts: list (required, size <= 20)
+//   - meals: list (required, size <= 40) - client-sanitized meal maps
+//   - workouts: list (required, size <= 20) - client-sanitized workout maps
 //   - updatedAt: timestamp (required, == request.time)
-//   - updatedByUid: string (required, == request.auth.uid)
+//   - updatedByUid: string (required, 1..128 chars, == request.auth.uid)
+//
+// Supported Client Queries:
+//   - getDoc / transaction on couples/{coupleId}
+//   - getDoc / onSnapshot collection read on couples/{coupleId}/profiles
+//   - onSnapshot query on couples/{coupleId}/days where('dateKey', '>=', cutoffDate)
 //
 // ===============================================================
 
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Default deny for all paths
+    // Default deny for all paths (including any future/unknown subcollections)
     match /{document=**} {
       allow read, write: if false;
     }
 
     // ===============================================================
     // Helper Functions
+    // (All helpers referencing request/resource/database live inside match scope)
     // ===============================================================
 
-    // Check if the request comes from an authenticated user
+    // Check if the request comes from an authenticated user (Anonymous Auth)
     function isAuthenticated() {
       return request.auth != null;
     }
 
-    // Check if user owns the resource by UID
+    // Check if the authenticated caller matches the provided UID
     function isOwner(userId) {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
-    // Verify uid field matches authenticated user on create (if present)
-    function uidUnchanged() {
-      return !('uid' in request.resource.data) ||
-             request.resource.data.uid == request.auth.uid;
+    // Validate that a map contains strictly the exact required/allowed keys
+    function hasExactFields(data, fields) {
+      return data.keys().hasOnly(fields) && data.keys().hasAll(fields);
     }
 
-    // Verify uid field is not modified on update (if present)
-    function uidNotModified() {
-      return !('uid' in request.resource.data) ||
-             request.resource.data.uid == resource.data.uid;
-    }
-
-    // Validate required fields exist in the resulting document
-    function hasRequiredFields(fields) {
-      return request.resource.data.keys().hasAll(fields);
-    }
-
-    // Validate that the document contains only the allowed fields
-    function hasOnlyAllowedFields(fields) {
-      return request.resource.data.keys().hasOnly(fields);
-    }
-
-    // Validate that immutable fields did not change on update
+    // Validate that specified immutable fields were not modified on update
     function areImmutableFieldsUnchanged(fields) {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
     }
 
-    // Validate coupleId format
-    function isValidCoupleId(coupleId) {
-      return coupleId.matches("^[a-z0-9_-]{4,40}$");
+    // Double-hash room authorization: verifies coupleId format AND public-safe SHA-256 digest
+    // Rejects wrong keys and blocks junk room creation server-side without storing any secret
+    function isAuthorizedCoupleRoom(coupleId) {
+      return coupleId.matches('^r_[a-f0-9]{32}$') &&
+             hashing.sha256(coupleId.toUtf8()).toHexString().lower() ==
+               '56579a1660a9b0a9320654c9b4028a4a421f1bd3dcb8bbb10f257a51ea48456a';
     }
 
-    // Check that the parent couple document exists and the caller is a member
+    // Build path to the parent couple document
+    function couplePath(coupleId) {
+      return /databases/$(database)/documents/couples/$(coupleId);
+    }
+
+    // Check that the authorized parent couple room exists and the caller is a member
     function isCoupleMember(coupleId) {
       return isAuthenticated() &&
-             isValidCoupleId(coupleId) &&
-             exists(/databases/$(database)/documents/couples/$(coupleId)) &&
-             request.auth.uid in get(/databases/$(database)/documents/couples/$(coupleId)).data.memberUids;
+             isAuthorizedCoupleRoom(coupleId) &&
+             exists(couplePath(coupleId)) &&
+             request.auth.uid in get(couplePath(coupleId)).data.memberUids;
+    }
+
+    // Check that the caller owns the exact claimed slot ('male' or 'female')
+    function isSlotUidMatch(coupleData, slot) {
+      return (slot == 'male' && coupleData.maleUid != '' && isOwner(coupleData.maleUid)) ||
+             (slot == 'female' && coupleData.femaleUid != '' && isOwner(coupleData.femaleUid));
+    }
+
+    // Strictly locks each slot's writes to its single claimed device UID
+    function isSlotOwner(coupleId, slot) {
+      return isCoupleMember(coupleId) &&
+             isSlotUidMatch(get(couplePath(coupleId)).data, slot);
+    }
+
+    // Validate a non-empty Firebase Auth UID string with length bounds
+    function isValidUidString(value) {
+      return value is string && value.size() >= 1 && value.size() <= 128;
     }
 
     // Validate memberUids contains 1 or 2 distinct non-empty UID strings
@@ -115,44 +135,88 @@ service cloud.firestore {
       return uids is list &&
              uids.size() >= 1 &&
              uids.size() <= 2 &&
-             uids[0] is string &&
-             uids[0].size() >= 1 &&
-             uids[0].size() <= 128 &&
+             isValidUidString(uids[0]) &&
              (
                uids.size() == 1 ||
+               (isValidUidString(uids[1]) && uids[1] != uids[0])
+             );
+    }
+
+    // Enforce exact consistency between memberUids, maleUid, and femaleUid
+    function isSlotMembershipConsistent(data) {
+      return (
+               data.memberUids.size() == 1 &&
                (
-                 uids[1] is string &&
-                 uids[1].size() >= 1 &&
-                 uids[1].size() <= 128 &&
-                 uids[1] != uids[0]
+                 (data.maleUid == data.memberUids[0] && data.femaleUid == '') ||
+                 (data.femaleUid == data.memberUids[0] && data.maleUid == '')
                )
+             ) ||
+             (
+               data.memberUids.size() == 2 &&
+               isValidUidString(data.maleUid) &&
+               isValidUidString(data.femaleUid) &&
+               data.maleUid != data.femaleUid &&
+               data.memberUids.hasOnly([data.maleUid, data.femaleUid]) &&
+               data.memberUids.hasAll([data.maleUid, data.femaleUid])
              );
     }
 
     // ===============================================================
-    // Domain Validators
+    // Domain Validators (enforced on BOTH create and update)
     // ===============================================================
 
     function isValidCouple(data) {
-      return hasOnlyAllowedFields(['coupleName', 'memberUids', 'createdAt', 'updatedAt']) &&
-             hasRequiredFields(['coupleName', 'memberUids', 'createdAt', 'updatedAt']) &&
+      return hasExactFields(data, [
+               'coupleName', 'memberUids', 'maleUid', 'femaleUid',
+               'createdAt', 'updatedAt'
+             ]) &&
              data.coupleName is string &&
              data.coupleName.size() >= 1 &&
              data.coupleName.size() <= 60 &&
              isValidMemberUids(data.memberUids) &&
+             data.maleUid is string &&
+             data.maleUid.size() <= 128 &&
+             data.femaleUid is string &&
+             data.femaleUid.size() <= 128 &&
+             isSlotMembershipConsistent(data) &&
              data.createdAt is timestamp &&
-             data.updatedAt is timestamp;
+             data.updatedAt is timestamp &&
+             data.updatedAt == request.time;
+    }
+
+    // Validate the single permitted state transition: 2nd partner claiming the empty slot
+    function isValidSecondPartnerJoin(oldData, newData) {
+      return !(request.auth.uid in oldData.memberUids) &&
+             oldData.memberUids.size() == 1 &&
+             newData.memberUids.size() == 2 &&
+             newData.memberUids.hasAll(oldData.memberUids) &&
+             request.auth.uid in newData.memberUids &&
+             newData.memberUids.hasOnly([newData.maleUid, newData.femaleUid]) &&
+             newData.memberUids.hasAll([newData.maleUid, newData.femaleUid]) &&
+             (
+               (
+                 oldData.maleUid == '' &&
+                 isValidUidString(oldData.femaleUid) &&
+                 oldData.femaleUid != request.auth.uid &&
+                 oldData.memberUids == [oldData.femaleUid] &&
+                 newData.maleUid == request.auth.uid &&
+                 newData.femaleUid == oldData.femaleUid &&
+                 newData.diff(oldData).affectedKeys().hasOnly(['maleUid', 'memberUids', 'updatedAt'])
+               ) ||
+               (
+                 oldData.femaleUid == '' &&
+                 isValidUidString(oldData.maleUid) &&
+                 oldData.maleUid != request.auth.uid &&
+                 oldData.memberUids == [oldData.maleUid] &&
+                 newData.femaleUid == request.auth.uid &&
+                 newData.maleUid == oldData.maleUid &&
+                 newData.diff(oldData).affectedKeys().hasOnly(['femaleUid', 'memberUids', 'updatedAt'])
+               )
+             );
     }
 
     function isValidProfile(data) {
-      return hasOnlyAllowedFields([
-               'name', 'sex', 'age', 'weightKg', 'heightCm',
-               'activityFactor', 'recompAdjustmentKcal', 'manualGoalKcal',
-               'includeWorkoutKcal', 'toleranceMode', 'toleranceValue',
-               'freeMealsPerWeek', 'allowYellowInStreak', 'maxShields',
-               'updatedAt', 'updatedByUid'
-             ]) &&
-             hasRequiredFields([
+      return hasExactFields(data, [
                'name', 'sex', 'age', 'weightKg', 'heightCm',
                'activityFactor', 'recompAdjustmentKcal', 'manualGoalKcal',
                'includeWorkoutKcal', 'toleranceMode', 'toleranceValue',
@@ -160,7 +224,7 @@ service cloud.firestore {
                'updatedAt', 'updatedByUid'
              ]) &&
              data.name is string && data.name.size() >= 1 && data.name.size() <= 40 &&
-             data.sex in ['male', 'female'] &&
+             data.sex is string && data.sex in ['male', 'female'] &&
              data.age is number && data.age >= 12 && data.age <= 120 &&
              data.weightKg is number && data.weightKg >= 30 && data.weightKg <= 350 &&
              data.heightCm is number && data.heightCm >= 100 && data.heightCm <= 250 &&
@@ -168,38 +232,34 @@ service cloud.firestore {
              data.recompAdjustmentKcal is number && data.recompAdjustmentKcal >= -1500 && data.recompAdjustmentKcal <= 1500 &&
              data.manualGoalKcal is number && data.manualGoalKcal >= 0 && data.manualGoalKcal <= 8000 &&
              data.includeWorkoutKcal is bool &&
-             data.toleranceMode in ['kcal', 'percent'] &&
+             data.toleranceMode is string && data.toleranceMode in ['kcal', 'percent'] &&
              data.toleranceValue is number && data.toleranceValue >= 0 && data.toleranceValue <= 2000 &&
              data.freeMealsPerWeek is number && data.freeMealsPerWeek >= 0 && data.freeMealsPerWeek <= 14 &&
              data.allowYellowInStreak is bool &&
              data.maxShields is number && data.maxShields >= 1 && data.maxShields <= 10 &&
              data.updatedAt is timestamp &&
              data.updatedAt == request.time &&
-             data.updatedByUid is string &&
-             data.updatedByUid == request.auth.uid;
+             isValidUidString(data.updatedByUid) &&
+             isOwner(data.updatedByUid);
     }
 
     function isValidDay(dayDocId, data) {
-      return hasOnlyAllowedFields([
+      return hasExactFields(data, [
                'slot', 'dateKey', 'isRestDay', 'usedFreeMeal',
                'meals', 'workouts', 'updatedAt', 'updatedByUid'
              ]) &&
-             hasRequiredFields([
-               'slot', 'dateKey', 'isRestDay', 'usedFreeMeal',
-               'meals', 'workouts', 'updatedAt', 'updatedByUid'
-             ]) &&
-             data.slot in ['male', 'female'] &&
+             data.slot is string && data.slot in ['male', 'female'] &&
              data.dateKey is string &&
-             data.dateKey.matches("^\\d{4}-\\d{2}-\\d{2}$") &&
-             dayDocId == data.slot + "_" + data.dateKey &&
+             data.dateKey.matches('^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$') &&
+             dayDocId == data.slot + '_' + data.dateKey &&
              data.isRestDay is bool &&
              data.usedFreeMeal is bool &&
              data.meals is list && data.meals.size() <= 40 &&
              data.workouts is list && data.workouts.size() <= 20 &&
              data.updatedAt is timestamp &&
              data.updatedAt == request.time &&
-             data.updatedByUid is string &&
-             data.updatedByUid == request.auth.uid;
+             isValidUidString(data.updatedByUid) &&
+             isOwner(data.updatedByUid);
     }
 
     // ===============================================================
@@ -207,65 +267,75 @@ service cloud.firestore {
     // ===============================================================
 
     match /couples/{coupleId} {
-      // Allow authenticated users to get a specific room doc when checking existence,
-      // joining an open (< 2 members) room, or already a member.
-      // Strictly deny listing /couples so rooms cannot be enumerated.
+      // Strictly deny room enumeration
+      allow list: if false;
+
+      // Allow 1st partner to check non-existent doc and 2nd partner to inspect while a slot is open;
+      // once BOTH maleUid and femaleUid are claimed, deny all 3rd parties even if they know coupleId.
       allow get: if isAuthenticated() &&
-                    isValidCoupleId(coupleId) &&
+                    isAuthorizedCoupleRoom(coupleId) &&
                     (
                       resource == null ||
                       request.auth.uid in resource.data.memberUids ||
-                      resource.data.memberUids.size() < 2
+                      resource.data.maleUid == '' ||
+                      resource.data.femaleUid == ''
                     );
-      allow list: if false;
 
-      // Room creator initializes memberUids to only their own UID
+      // 1st partner creates the room claiming strictly one slot and leaving the other empty
       allow create: if isAuthenticated() &&
-                       isValidCoupleId(coupleId) &&
+                       isAuthorizedCoupleRoom(coupleId) &&
                        isValidCouple(request.resource.data) &&
-                       request.resource.data.memberUids == [request.auth.uid] &&
                        request.resource.data.createdAt == request.time &&
-                       request.resource.data.updatedAt == request.time;
-
-      // Existing members may update room metadata while preserving memberUids and createdAt;
-      // a second partner may join a 1-member room without altering coupleName or createdAt.
-      allow update: if isAuthenticated() &&
-                       isValidCoupleId(coupleId) &&
-                       isValidCouple(request.resource.data) &&
-                       areImmutableFieldsUnchanged(['createdAt']) &&
                        request.resource.data.updatedAt == request.time &&
+                       request.resource.data.memberUids == [request.auth.uid] &&
                        (
-                         (
-                           request.auth.uid in resource.data.memberUids &&
-                           request.resource.data.memberUids == resource.data.memberUids
-                         ) ||
-                         (
-                           resource.data.memberUids.size() == 1 &&
-                           request.resource.data.memberUids.size() == 2 &&
-                           request.resource.data.memberUids.hasAll(resource.data.memberUids) &&
-                           request.auth.uid in request.resource.data.memberUids &&
-                           request.resource.data.coupleName == resource.data.coupleName
-                         )
+                         (request.resource.data.maleUid == request.auth.uid && request.resource.data.femaleUid == '') ||
+                         (request.resource.data.femaleUid == request.auth.uid && request.resource.data.maleUid == '')
                        );
+
+      // Only allows the 2nd partner to claim the single remaining empty slot; permanently locked afterward
+      allow update: if isAuthenticated() &&
+                       isAuthorizedCoupleRoom(coupleId) &&
+                       isValidCouple(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['createdAt', 'coupleName']) &&
+                       request.resource.data.createdAt == resource.data.createdAt &&
+                       request.resource.data.coupleName == resource.data.coupleName &&
+                       request.resource.data.updatedAt == request.time &&
+                       isValidSecondPartnerJoin(resource.data, request.resource.data);
 
       allow delete: if false;
 
       match /profiles/{slot} {
+        // Both claimed partners can read both profiles for the shared couple dashboard
         allow read: if isCoupleMember(coupleId);
 
-        allow create, update: if isCoupleMember(coupleId) &&
+        // Each partner can strictly create/update ONLY their own claimed slot profile
+        allow create, update: if isAuthenticated() &&
+                                 isAuthorizedCoupleRoom(coupleId) &&
                                  slot in ['male', 'female'] &&
-                                 isValidProfile(request.resource.data);
+                                 isValidProfile(request.resource.data) &&
+                                 isSlotOwner(coupleId, slot);
 
         allow delete: if false;
       }
 
       match /days/{dayDocId} {
+        // Supports collection listener with where('dateKey', '>=', cutoffDate) for claimed partners
         allow read: if isCoupleMember(coupleId);
 
-        allow create, update: if isCoupleMember(coupleId) &&
-                                 dayDocId.matches("^(male|female)_\\d{4}-\\d{2}-\\d{2}$") &&
-                                 isValidDay(dayDocId, request.resource.data);
+        // Each partner can strictly create/update ONLY their own claimed slot days
+        allow create: if isAuthenticated() &&
+                         isAuthorizedCoupleRoom(coupleId) &&
+                         dayDocId.matches('^(male|female)_\\d{4}-\\d{2}-\\d{2}$') &&
+                         isValidDay(dayDocId, request.resource.data) &&
+                         isSlotOwner(coupleId, request.resource.data.slot);
+
+        allow update: if isAuthenticated() &&
+                         isAuthorizedCoupleRoom(coupleId) &&
+                         dayDocId.matches('^(male|female)_\\d{4}-\\d{2}-\\d{2}$') &&
+                         areImmutableFieldsUnchanged(['slot', 'dateKey']) &&
+                         isValidDay(dayDocId, request.resource.data) &&
+                         isSlotOwner(coupleId, request.resource.data.slot);
 
         allow delete: if false;
       }
