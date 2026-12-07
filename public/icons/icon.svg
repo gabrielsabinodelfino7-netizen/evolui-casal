@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#B8DDFB"/>
+      <stop offset="50%" stop-color="#E2EFFC"/>
+      <stop offset="100%" stop-color="#DFC9FA"/>
+    </linearGradient>
+    <linearGradient id="glassMed" x1="20" y1="16" x2="108" y2="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.88"/>
+      <stop offset="100%" stop-color="#EEF5FF" stop-opacity="0.45"/>
+    </linearGradient>
+    <linearGradient id="flameGold" x1="64" y1="24" x2="64" y2="88" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FEF3C7"/>
+      <stop offset="40%" stop-color="#FBBF24"/>
+      <stop offset="100%" stop-color="#EA580C"/>
+    </linearGradient>
+    <linearGradient id="blueHeart" x1="34" y1="54" x2="64" y2="100" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <linearGradient id="lilacHeart" x1="94" y1="54" x2="64" y2="100" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A78BFA"/>
+      <stop offset="100%" stop-color="#7C3AED"/>
+    </linearGradient>
+  </defs>
+  <!-- Full-bleed opaque square (iOS automatically applies its squircle mask) -->
+  <rect x="0" y="0" width="128" height="128" fill="url(#bgGrad)"/>
+  <circle cx="64" cy="64" r="48" fill="url(#glassMed)" stroke="#FFFFFF" stroke-opacity="0.92" stroke-width="2"/>
+  <path d="M47 61C39 61 33 67 33 74.5C33 85.5 48 95.5 64 103C60 95.5 58 88 58 79.5C58 69 53.5 61 47 61Z" fill="url(#blueHeart)" fill-opacity="0.92"/>
+  <path d="M81 61C89 61 95 67 95 74.5C95 85.5 80 95.5 64 103C68 95.5 70 88 70 79.5C70 69 74.5 61 81 61Z" fill="url(#lilacHeart)" fill-opacity="0.92"/>
+  <path d="M65 25C66 37 83 45 83 62C83 75 74.5 84 64 84C53 84 45 75 45 62.5C45 52 50.5 45 55.5 40C55 45.5 57.5 49 60.5 50C58.5 40 60.5 31 65 25Z" fill="url(#flameGold)"/>
+  <path d="M64.2 46C65.5 53 73.5 58 73.5 67.5C73.5 75.5 69.5 80.5 64 80.5C58 80.5 54.5 75.5 54.5 68C54.5 61.5 57.8 57 60.5 54C60.5 57.2 62 59 63 59.8C62 54.2 62.8 50 64.2 46Z" fill="#FEF9C3" fill-opacity="0.95"/>
+  <circle cx="48" cy="37" r="2.2" fill="#FFFBEB"/>
+  <circle cx="79" cy="41" r="1.8" fill="#FFFBEB"/>
+</svg>

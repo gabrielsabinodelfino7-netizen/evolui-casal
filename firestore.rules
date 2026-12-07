@@ -1,0 +1,274 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following data structures:
+//
+// Collection: couples
+// Document ID: {coupleId} matching ^[a-z0-9_-]{4,40}$
+// Fields:
+//   - coupleName: string (required, 1..60 chars) - display name for the couple room (no PII)
+//   - memberUids: list of strings (required, 1..2 unique uids, each 1..128 chars) - authorized partners
+//   - createdAt: timestamp (required, immutable, == request.time on create) - room creation time
+//   - updatedAt: timestamp (required, == request.time on create/update) - last room metadata update
+//
+// Subcollection: couples/{coupleId}/profiles
+// Document ID: {slot} in ['male', 'female']
+// Fields:
+//   - name: string (required, 1..40 chars)
+//   - sex: string (required, in ['male', 'female'])
+//   - age: number (required, 12..120)
+//   - weightKg: number (required, 30..350)
+//   - heightCm: number (required, 100..250)
+//   - activityFactor: number (required, 1.0..2.5)
+//   - recompAdjustmentKcal: number (required, -1500..1500)
+//   - manualGoalKcal: number (required, 0..8000)
+//   - includeWorkoutKcal: bool (required)
+//   - toleranceMode: string (required, in ['kcal', 'percent'])
+//   - toleranceValue: number (required, 0..2000)
+//   - freeMealsPerWeek: number (required, 0..14)
+//   - allowYellowInStreak: bool (required)
+//   - maxShields: number (required, 1..10)
+//   - updatedAt: timestamp (required, == request.time)
+//   - updatedByUid: string (required, == request.auth.uid)
+//
+// Subcollection: couples/{coupleId}/days
+// Document ID: {dayDocId} matching ^(male|female)_\d{4}-\d{2}-\d{2}$
+// Fields:
+//   - slot: string (required, in ['male', 'female'])
+//   - dateKey: string (required, matches ^\d{4}-\d{2}-\d{2}$, dayDocId == slot + '_' + dateKey)
+//   - isRestDay: bool (required)
+//   - usedFreeMeal: bool (required)
+//   - meals: list (required, size <= 40)
+//   - workouts: list (required, size <= 20)
+//   - updatedAt: timestamp (required, == request.time)
+//   - updatedByUid: string (required, == request.auth.uid)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default deny for all paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request comes from an authenticated user
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if user owns the resource by UID
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Verify uid field matches authenticated user on create (if present)
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+             request.resource.data.uid == request.auth.uid;
+    }
+
+    // Verify uid field is not modified on update (if present)
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+             request.resource.data.uid == resource.data.uid;
+    }
+
+    // Validate required fields exist in the resulting document
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate that the document contains only the allowed fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate that immutable fields did not change on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate coupleId format
+    function isValidCoupleId(coupleId) {
+      return coupleId.matches("^[a-z0-9_-]{4,40}$");
+    }
+
+    // Check that the parent couple document exists and the caller is a member
+    function isCoupleMember(coupleId) {
+      return isAuthenticated() &&
+             isValidCoupleId(coupleId) &&
+             exists(/databases/$(database)/documents/couples/$(coupleId)) &&
+             request.auth.uid in get(/databases/$(database)/documents/couples/$(coupleId)).data.memberUids;
+    }
+
+    // Validate memberUids contains 1 or 2 distinct non-empty UID strings
+    function isValidMemberUids(uids) {
+      return uids is list &&
+             uids.size() >= 1 &&
+             uids.size() <= 2 &&
+             uids[0] is string &&
+             uids[0].size() >= 1 &&
+             uids[0].size() <= 128 &&
+             (
+               uids.size() == 1 ||
+               (
+                 uids[1] is string &&
+                 uids[1].size() >= 1 &&
+                 uids[1].size() <= 128 &&
+                 uids[1] != uids[0]
+               )
+             );
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidCouple(data) {
+      return hasOnlyAllowedFields(['coupleName', 'memberUids', 'createdAt', 'updatedAt']) &&
+             hasRequiredFields(['coupleName', 'memberUids', 'createdAt', 'updatedAt']) &&
+             data.coupleName is string &&
+             data.coupleName.size() >= 1 &&
+             data.coupleName.size() <= 60 &&
+             isValidMemberUids(data.memberUids) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidProfile(data) {
+      return hasOnlyAllowedFields([
+               'name', 'sex', 'age', 'weightKg', 'heightCm',
+               'activityFactor', 'recompAdjustmentKcal', 'manualGoalKcal',
+               'includeWorkoutKcal', 'toleranceMode', 'toleranceValue',
+               'freeMealsPerWeek', 'allowYellowInStreak', 'maxShields',
+               'updatedAt', 'updatedByUid'
+             ]) &&
+             hasRequiredFields([
+               'name', 'sex', 'age', 'weightKg', 'heightCm',
+               'activityFactor', 'recompAdjustmentKcal', 'manualGoalKcal',
+               'includeWorkoutKcal', 'toleranceMode', 'toleranceValue',
+               'freeMealsPerWeek', 'allowYellowInStreak', 'maxShields',
+               'updatedAt', 'updatedByUid'
+             ]) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 40 &&
+             data.sex in ['male', 'female'] &&
+             data.age is number && data.age >= 12 && data.age <= 120 &&
+             data.weightKg is number && data.weightKg >= 30 && data.weightKg <= 350 &&
+             data.heightCm is number && data.heightCm >= 100 && data.heightCm <= 250 &&
+             data.activityFactor is number && data.activityFactor >= 1.0 && data.activityFactor <= 2.5 &&
+             data.recompAdjustmentKcal is number && data.recompAdjustmentKcal >= -1500 && data.recompAdjustmentKcal <= 1500 &&
+             data.manualGoalKcal is number && data.manualGoalKcal >= 0 && data.manualGoalKcal <= 8000 &&
+             data.includeWorkoutKcal is bool &&
+             data.toleranceMode in ['kcal', 'percent'] &&
+             data.toleranceValue is number && data.toleranceValue >= 0 && data.toleranceValue <= 2000 &&
+             data.freeMealsPerWeek is number && data.freeMealsPerWeek >= 0 && data.freeMealsPerWeek <= 14 &&
+             data.allowYellowInStreak is bool &&
+             data.maxShields is number && data.maxShields >= 1 && data.maxShields <= 10 &&
+             data.updatedAt is timestamp &&
+             data.updatedAt == request.time &&
+             data.updatedByUid is string &&
+             data.updatedByUid == request.auth.uid;
+    }
+
+    function isValidDay(dayDocId, data) {
+      return hasOnlyAllowedFields([
+               'slot', 'dateKey', 'isRestDay', 'usedFreeMeal',
+               'meals', 'workouts', 'updatedAt', 'updatedByUid'
+             ]) &&
+             hasRequiredFields([
+               'slot', 'dateKey', 'isRestDay', 'usedFreeMeal',
+               'meals', 'workouts', 'updatedAt', 'updatedByUid'
+             ]) &&
+             data.slot in ['male', 'female'] &&
+             data.dateKey is string &&
+             data.dateKey.matches("^\\d{4}-\\d{2}-\\d{2}$") &&
+             dayDocId == data.slot + "_" + data.dateKey &&
+             data.isRestDay is bool &&
+             data.usedFreeMeal is bool &&
+             data.meals is list && data.meals.size() <= 40 &&
+             data.workouts is list && data.workouts.size() <= 20 &&
+             data.updatedAt is timestamp &&
+             data.updatedAt == request.time &&
+             data.updatedByUid is string &&
+             data.updatedByUid == request.auth.uid;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /couples/{coupleId} {
+      // Allow authenticated users to get a specific room doc when checking existence,
+      // joining an open (< 2 members) room, or already a member.
+      // Strictly deny listing /couples so rooms cannot be enumerated.
+      allow get: if isAuthenticated() &&
+                    isValidCoupleId(coupleId) &&
+                    (
+                      resource == null ||
+                      request.auth.uid in resource.data.memberUids ||
+                      resource.data.memberUids.size() < 2
+                    );
+      allow list: if false;
+
+      // Room creator initializes memberUids to only their own UID
+      allow create: if isAuthenticated() &&
+                       isValidCoupleId(coupleId) &&
+                       isValidCouple(request.resource.data) &&
+                       request.resource.data.memberUids == [request.auth.uid] &&
+                       request.resource.data.createdAt == request.time &&
+                       request.resource.data.updatedAt == request.time;
+
+      // Existing members may update room metadata while preserving memberUids and createdAt;
+      // a second partner may join a 1-member room without altering coupleName or createdAt.
+      allow update: if isAuthenticated() &&
+                       isValidCoupleId(coupleId) &&
+                       isValidCouple(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['createdAt']) &&
+                       request.resource.data.updatedAt == request.time &&
+                       (
+                         (
+                           request.auth.uid in resource.data.memberUids &&
+                           request.resource.data.memberUids == resource.data.memberUids
+                         ) ||
+                         (
+                           resource.data.memberUids.size() == 1 &&
+                           request.resource.data.memberUids.size() == 2 &&
+                           request.resource.data.memberUids.hasAll(resource.data.memberUids) &&
+                           request.auth.uid in request.resource.data.memberUids &&
+                           request.resource.data.coupleName == resource.data.coupleName
+                         )
+                       );
+
+      allow delete: if false;
+
+      match /profiles/{slot} {
+        allow read: if isCoupleMember(coupleId);
+
+        allow create, update: if isCoupleMember(coupleId) &&
+                                 slot in ['male', 'female'] &&
+                                 isValidProfile(request.resource.data);
+
+        allow delete: if false;
+      }
+
+      match /days/{dayDocId} {
+        allow read: if isCoupleMember(coupleId);
+
+        allow create, update: if isCoupleMember(coupleId) &&
+                                 dayDocId.matches("^(male|female)_\\d{4}-\\d{2}-\\d{2}$") &&
+                                 isValidDay(dayDocId, request.resource.data);
+
+        allow delete: if false;
+      }
+    }
+  }
+}
