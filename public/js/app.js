@@ -23,27 +23,24 @@ const store = createAppStore();
 const cloudSync = createFirebaseSync(store);
 
 const THEME_COLORS = {
-  light: { couple: '#DDEEFB', male: '#BFD7FA', female: '#F3EAFC' },
-  dark: { couple: '#07111E', male: '#040B17', female: '#11091C' }
+  light: { couple: '#E6F1FA', male: '#CBE0FC', female: '#F2E8FD' },
+  dark: { couple: '#07101C', male: '#040B17', female: '#10081B' }
 };
 
 const dom = {
   root: document.documentElement,
+  metaColorScheme: document.querySelector('meta[name="color-scheme"]'),
   metaThemeColor: document.querySelector('meta[name="theme-color"]'),
+  topTitle: document.getElementById('top-nav-title'),
   mainContent: document.getElementById('main-content'),
-  dateLabel: document.getElementById('date-nav-label'),
   btnDatePrev: document.getElementById('btn-date-prev'),
+  btnDateLabel: document.getElementById('btn-date-label'),
   btnDateNext: document.getElementById('btn-date-next'),
-  btnDateToday: document.getElementById('btn-date-today'),
   btnColorMode: document.getElementById('btn-color-mode'),
   btnCloudSync: document.getElementById('btn-cloud-sync'),
-  cloudPillText: document.getElementById('cloud-pill-text'),
-  sessionBadge: document.getElementById('session-badge'),
-  desktopTabs: document.getElementById('desktop-tabs'),
+  cloudDot: document.getElementById('cloud-dot'),
   bottomDock: document.getElementById('bottom-dock'),
   dockFab: document.getElementById('dock-fab'),
-  desktopFab: document.getElementById('desktop-fab'),
-  desktopFabLabel: document.getElementById('desktop-fab-label'),
   fabMenu: document.getElementById('fab-menu'),
   fabBackdrop: document.getElementById('fab-backdrop'),
   toastContainer: document.getElementById('toast-container'),
@@ -56,8 +53,19 @@ const dom = {
   flameTiersDialog: document.getElementById('dialog-flame-tiers')
 };
 
+const DISMISSIBLE_DIALOGS = [
+  dom.mealDialog,
+  dom.workoutDialog,
+  dom.settingsDialog,
+  dom.cloudDialog,
+  dom.dayDialog,
+  dom.flameTiersDialog
+];
+
 let modalState = {
   pendingIdentity: 'male',
+  pendingKey: '',
+  unlockBusy: false,
   workoutType: 'strength',
   workoutIntensity: 'moderate',
   workoutKcalEdited: false,
@@ -66,14 +74,63 @@ let modalState = {
   fabMenuOpen: false
 };
 
+/* ==========================================================================
+   Top-Layer Discrete Exit Fallback (Safari & Firefox — animate-to-from-top-layer)
+   ========================================================================== */
+let cachedDisplayTransitionSupport;
+function canTransitionDisplay() {
+  if (cachedDisplayTransitionSupport !== undefined) return cachedDisplayTransitionSupport;
+  if (!window.CSS?.supports?.('transition-behavior', 'allow-discrete') || !document.body) {
+    return false;
+  }
+  const probe = document.createElement('div');
+  probe.style.cssText = 'transition: display 1s allow-discrete !important; display: block;';
+  document.body.appendChild(probe);
+  getComputedStyle(probe).display;
+  probe.style.display = 'none';
+  cachedDisplayTransitionSupport = getComputedStyle(probe).display === 'block';
+  probe.remove();
+  return cachedDisplayTransitionSupport;
+}
+
+function supportsTopLayerExit() {
+  return Boolean(window.CSS?.supports?.('overlay', 'auto') && canTransitionDisplay());
+}
+
+async function closeTopLayer(dialog) {
+  if (!dialog || !dialog.open) return;
+  if (!supportsTopLayerExit()) {
+    dialog.setAttribute('data-closing', '');
+    const animations = dialog.getAnimations({ subtree: true });
+    if (animations.length > 0) {
+      await Promise.race([
+        Promise.allSettled(animations.map((a) => a.finished)),
+        new Promise((r) => setTimeout(r, 450))
+      ]);
+    }
+    if (!dialog.hasAttribute('data-closing')) return;
+    dialog.removeAttribute('data-closing');
+  }
+  dialog.close();
+}
+
+function openDialog(dialog) {
+  if (!dialog) return;
+  dialog.removeAttribute('data-closing');
+  if (!dialog.open) {
+    dialog.showModal();
+  }
+}
+
+/* ==========================================================================
+   Toast, Speed-Dial & Chrome Rendering
+   ========================================================================== */
 function showToast(message) {
   const el = document.createElement('div');
   el.className = 'toast';
   el.textContent = message;
   dom.toastContainer.appendChild(el);
-  setTimeout(() => {
-    el.remove();
-  }, 3200);
+  setTimeout(() => el.remove(), 2600);
 }
 
 function setFabMenuOpen(isOpen) {
@@ -82,8 +139,6 @@ function setFabMenuOpen(isOpen) {
   dom.fabBackdrop.hidden = !modalState.fabMenuOpen;
   dom.dockFab?.classList.toggle('is-open', modalState.fabMenuOpen);
   dom.dockFab?.setAttribute('aria-expanded', String(modalState.fabMenuOpen));
-  dom.desktopFab?.classList.toggle('is-open', modalState.fabMenuOpen);
-  dom.desktopFab?.setAttribute('aria-expanded', String(modalState.fabMenuOpen));
 }
 
 function getLockedSlotOrPrompt() {
@@ -95,7 +150,15 @@ function getLockedSlotOrPrompt() {
   return ui.lockedUser;
 }
 
-function renderHeaderAndChrome() {
+function formatCompactDate(dateKey, todayKey) {
+  if (dateKey === todayKey) return 'Hoje';
+  if (dateKey === addDays(todayKey, -1)) return 'Ontem';
+  const short = formatDatePtBr(dateKey, 'short'); // e.g. "Dom, 6 de dez"
+  const parts = short.split(', ');
+  return (parts[1] || short).replace(' de ', ' ');
+}
+
+function renderChrome() {
   const { data, ui } = store.getState();
   const syncStatus = cloudSync.getStatus();
   const todayKey = getLocalDateKey();
@@ -104,68 +167,43 @@ function renderHeaderAndChrome() {
   dom.root.setAttribute('data-mode', ui.colorMode);
   dom.root.setAttribute('data-locked', ui.lockedUser ? 'false' : 'true');
 
+  if (dom.metaColorScheme) {
+    dom.metaColorScheme.content = ui.colorSchemeOverride || 'light dark';
+  }
   if (dom.metaThemeColor) {
-    const color = THEME_COLORS[ui.colorMode]?.[ui.activeTab] || '#DDEEFB';
-    dom.metaThemeColor.setAttribute('content', color);
+    const bg = THEME_COLORS[ui.colorMode]?.[ui.activeTab] || '#E6F1FA';
+    dom.metaThemeColor.setAttribute('content', bg);
   }
 
-  // Dark / Light mode toggle
-  if (ui.colorMode === 'dark') {
-    dom.btnColorMode.innerHTML = `${ICONS.sun}<span>Claro</span>`;
-    dom.btnColorMode.title = 'Mudar para modo claro';
-  } else {
-    dom.btnColorMode.innerHTML = `${ICONS.moon}<span>Dark</span>`;
-    dom.btnColorMode.title = 'Mudar para modo escuro';
+  // Dynamic compact title
+  if (dom.topTitle) {
+    dom.topTitle.textContent =
+      ui.activeTab === 'couple'
+        ? 'Evolui'
+        : data.profiles[ui.activeTab]?.name || 'Evolui';
   }
 
-  // Sync pill
-  dom.cloudPillText.textContent = syncStatus.connected
-    ? 'Nuvem · Ao vivo'
-    : syncStatus.connecting
-      ? 'Conectando…'
-      : 'Nuvem · Backup';
+  // Cloud status dot
+  dom.cloudDot?.classList.toggle('cloud-dot--live', Boolean(syncStatus.connected));
+  dom.btnCloudSync?.setAttribute(
+    'title',
+    syncStatus.connected ? 'Nuvem sincronizada' : syncStatus.message
+  );
 
-  // Date navigation
+  // Date capsule
   const isToday = ui.selectedDateKey === todayKey;
-  dom.dateLabel.textContent = isToday
-    ? `Hoje · ${formatDatePtBr(todayKey, 'short')}`
-    : formatDatePtBr(ui.selectedDateKey, 'short');
+  dom.btnDateLabel.textContent = formatCompactDate(ui.selectedDateKey, todayKey);
+  dom.btnDateLabel.classList.toggle('is-past', !isToday);
   dom.btnDateNext.disabled = ui.selectedDateKey >= todayKey;
-  dom.btnDateToday.hidden = isToday;
 
-  // Read-only locked session badge (no switcher during use)
-  if (ui.lockedUser) {
-    const myName = data.profiles[ui.lockedUser].name;
-    dom.sessionBadge.innerHTML = `<span class="session-dot"></span><span>Perfil: <strong>${escapeHtml(myName)}</strong></span>`;
-    dom.sessionBadge.hidden = false;
-    if (dom.desktopFabLabel) {
-      dom.desktopFabLabel.textContent = `Registrar (${myName})`;
-    }
-  } else {
-    dom.sessionBadge.hidden = true;
-  }
-
-  // Desktop Tabs
-  const tabs = [
-    { id: 'couple', label: 'Visão do Casal' },
-    { id: 'male', label: data.profiles.male.name },
-    { id: 'female', label: data.profiles.female.name }
-  ];
-  dom.desktopTabs.innerHTML = tabs
-    .map((t) => {
-      const active = ui.activeTab === t.id;
-      return `<button type="button" class="segmented__btn ${active ? 'is-active' : ''}" aria-pressed="${active}" data-action="switch-tab" data-tab="${t.id}">${escapeHtml(t.label)}</button>`;
-    })
-    .join('');
-
-  // Mobile Bottom Dock active states
+  // Floating bottom dock
   dom.bottomDock.querySelectorAll('[data-tab]').forEach((btn) => {
     btn.classList.toggle('is-active', btn.dataset.tab === ui.activeTab);
   });
-  const dockMaleLabel = document.getElementById('dock-label-male');
-  const dockFemaleLabel = document.getElementById('dock-label-female');
-  if (dockMaleLabel) dockMaleLabel.textContent = data.profiles.male.name.slice(0, 10);
-  if (dockFemaleLabel) dockFemaleLabel.textContent = data.profiles.female.name.slice(0, 10);
+  const dockMale = document.getElementById('dock-label-male');
+  const dockFemale = document.getElementById('dock-label-female');
+  if (dockMale) dockMale.textContent = data.profiles.male.name.slice(0, 9);
+  if (dockFemale) dockFemale.textContent = data.profiles.female.name.slice(0, 9);
 }
 
 function renderMain() {
@@ -173,7 +211,7 @@ function renderMain() {
   const todayKey = getLocalDateKey();
   const history = computeHistoryAndStreaks(data, todayKey);
 
-  renderHeaderAndChrome();
+  renderChrome();
 
   if (ui.activeTab === 'couple') {
     dom.mainContent.innerHTML = renderCoupleView({ data, ui, history });
@@ -183,13 +221,17 @@ function renderMain() {
 }
 
 /* ==========================================================================
-   Modal Builders
+   Modals & Native Bottom Sheets
    ========================================================================== */
 
 function isIosSafariNotStandalone() {
   const ua = navigator.userAgent || '';
-  const isIos = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const standalone = Boolean(window.navigator.standalone) || window.matchMedia?.('(display-mode: standalone)')?.matches;
+  const isIos =
+    /iPad|iPhone|iPod/.test(ua) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const standalone =
+    Boolean(window.navigator.standalone) ||
+    window.matchMedia?.('(display-mode: standalone)')?.matches;
   return isIos && !standalone;
 }
 
@@ -199,9 +241,7 @@ function openIdentityModal(errorMsg = '') {
   const femaleName = data.profiles.female.name;
   const body = document.getElementById('dialog-identity-body');
   const existingInput = document.getElementById('identity-key-input');
-  if (existingInput) {
-    modalState.pendingKey = existingInput.value;
-  }
+  if (existingInput) modalState.pendingKey = existingInput.value;
 
   const selName = modalState.pendingIdentity === 'male' ? maleName : femaleName;
   const busy = Boolean(modalState.unlockBusy);
@@ -209,17 +249,9 @@ function openIdentityModal(errorMsg = '') {
 
   body.innerHTML = `
     <form id="form-unlock-identity" class="form-stack">
-      <p style="margin:0;font-size:0.88rem;color:var(--ink-secondary);line-height:1.5;">
-        App privado do casal. Escolha quem está usando este aparelho e digite a <strong>Chave Secreta</strong> uma única vez (não precisa de e-mail). Cada pessoa só pode editar os próprios dados.
-      </p>
-
       ${
         showIosTip
-          ? `
-        <div class="ios-install-tip">
-          <strong>Importante no iPhone:</strong> antes de digitar a chave, toque em <strong>Compartilhar (↑) → Adicionar à Tela de Início</strong> e abra o app pelo ícone instalado — assim o vínculo fica salvo direto no app!
-        </div>
-      `
+          ? `<div class="ios-install-tip"><strong>iPhone:</strong> adicione à Tela de Início (↑) e abra pelo ícone antes de inserir a chave.</div>`
           : ''
       }
 
@@ -231,10 +263,7 @@ function openIdentityModal(errorMsg = '') {
           ${busy ? 'disabled' : ''}
         >
           <div class="identity-avatar identity-avatar--male">${escapeHtml(maleName.charAt(0).toUpperCase())}</div>
-          <div>
-            <div style="font-size:1.06rem;font-weight:800;">${escapeHtml(maleName)}</div>
-            <div style="font-size:0.76rem;color:var(--ink-secondary);margin-top:2px;">Perfil Masculino</div>
-          </div>
+          <span style="font-size:0.96rem;font-weight:800;">${escapeHtml(maleName)}</span>
         </button>
 
         <button
@@ -244,15 +273,12 @@ function openIdentityModal(errorMsg = '') {
           ${busy ? 'disabled' : ''}
         >
           <div class="identity-avatar identity-avatar--female">${escapeHtml(femaleName.charAt(0).toUpperCase())}</div>
-          <div>
-            <div style="font-size:1.06rem;font-weight:800;">${escapeHtml(femaleName)}</div>
-            <div style="font-size:0.76rem;color:var(--ink-secondary);margin-top:2px;">Perfil Feminino</div>
-          </div>
+          <span style="font-size:0.96rem;font-weight:800;">${escapeHtml(femaleName)}</span>
         </button>
       </div>
 
       <div class="field">
-        <label class="field__label" for="identity-key-input">Chave Secreta do Casal</label>
+        <label class="field__label" for="identity-key-input">Chave secreta do casal</label>
         <input
           id="identity-key-input"
           class="input tabular-nums"
@@ -263,7 +289,7 @@ function openIdentityModal(errorMsg = '') {
           spellcheck="false"
           maxlength="32"
           placeholder="XXXX-XXXX-XXXX-XXXX"
-          style="text-align:center;letter-spacing:0.12em;font-weight:800;text-transform:uppercase;"
+          style="text-align:center;letter-spacing:0.1em;font-weight:800;text-transform:uppercase;"
           value="${escapeHtml(modalState.pendingKey || '')}"
           ${busy ? 'disabled' : ''}
         />
@@ -271,15 +297,13 @@ function openIdentityModal(errorMsg = '') {
 
       ${errorMsg ? `<div class="key-error-msg" role="alert">${escapeHtml(errorMsg)}</div>` : ''}
 
-      <button type="submit" id="btn-confirm-identity" class="btn btn--primary" style="width:100%;padding:13px;" ${busy ? 'disabled' : ''}>
-        ${busy ? 'Verificando e sincronizando…' : `Entrar como ${escapeHtml(selName)}`}
+      <button type="submit" id="btn-confirm-identity" class="btn btn--primary" style="width:100%;" ${busy ? 'disabled' : ''}>
+        ${busy ? 'Verificando…' : `Entrar como ${escapeHtml(selName)}`}
       </button>
     </form>
   `;
 
-  if (!dom.identityDialog.open) {
-    dom.identityDialog.showModal();
-  }
+  openDialog(dom.identityDialog);
 }
 
 function openMealModal() {
@@ -301,21 +325,13 @@ function openMealModal() {
   const body = document.getElementById('dialog-meal-body');
   body.innerHTML = `
     <div class="form-stack">
-      <div style="font-size:0.82rem;color:var(--ink-secondary);font-weight:700;">
-        Registrando para <strong>${escapeHtml(profile.name)}</strong> · ${escapeHtml(formatDatePtBr(ui.selectedDateKey, 'short'))}
-      </div>
-
-      <div class="modal-special-card ${freeActive ? 'modal-special-card--active-free' : ''}">
-        <div style="display:flex;align-items:center;gap:10px;min-width:0;">
-          <span class="squircle-badge" style="color:#D97706;">${ICONS.freeMeal}</span>
-          <div style="min-width:0;">
-            <div style="font-size:0.9rem;font-weight:800;">Usar Refeição Livre</div>
-            <div style="font-size:0.75rem;color:var(--ink-secondary);">
-              ${
-                freeActive
-                  ? 'Ativa neste dia (conta como Verde · 1.0 pt)'
-                  : `Você ainda tem ${freeInfo.remainingCount} de ${freeInfo.quota} esta semana`
-              }
+      <div class="special-toggle ${freeActive ? 'special-toggle--free' : ''}">
+        <div style="display:flex;align-items:center;gap:9px;min-inline-size:0;">
+          <span style="color:#D97706;display:inline-flex;">${ICONS.freeMeal}</span>
+          <div style="min-inline-size:0;">
+            <div style="font-size:0.86rem;font-weight:800;">Usar refeição livre</div>
+            <div class="tabular-nums" style="font-size:0.72rem;color:var(--ink-secondary);">
+              ${freeActive ? 'Ativa hoje (Verde · 1.0)' : `${freeInfo.remainingCount} de ${freeInfo.quota} restantes`}
             </div>
           </div>
         </div>
@@ -325,43 +341,37 @@ function openMealModal() {
           class="btn ${freeActive ? 'btn--primary' : 'btn--glass'} btn--sm"
           ${noFreeLeft ? 'disabled' : ''}
         >
-          ${freeActive ? 'Ativa · Desfazer' : noFreeLeft ? 'Cota esgotada' : 'Ativar hoje'}
+          ${freeActive ? 'Desfazer' : noFreeLeft ? '0 livres' : 'Usar'}
         </button>
       </div>
 
       <form id="form-meal" class="form-stack">
-        <div class="field">
-          <span class="field__label">Atalhos rápidos</span>
-          <div class="chip-group">
-            <button type="button" class="chip-btn" data-preset-name="Café da manhã" data-preset-kcal="380">Café (~380)</button>
-            <button type="button" class="chip-btn" data-preset-name="Almoço caseiro" data-preset-kcal="650">Almoço (~650)</button>
-            <button type="button" class="chip-btn" data-preset-name="Lanche proteico" data-preset-kcal="280">Lanche (~280)</button>
-            <button type="button" class="chip-btn" data-preset-name="Jantar equilibrado" data-preset-kcal="550">Jantar (~550)</button>
-          </div>
+        <div class="chip-row">
+          <button type="button" class="chip-btn" data-preset-name="Café da manhã" data-preset-kcal="380">Café · 380</button>
+          <button type="button" class="chip-btn" data-preset-name="Almoço" data-preset-kcal="650">Almoço · 650</button>
+          <button type="button" class="chip-btn" data-preset-name="Lanche" data-preset-kcal="280">Lanche · 280</button>
+          <button type="button" class="chip-btn" data-preset-name="Jantar" data-preset-kcal="550">Jantar · 550</button>
         </div>
 
         <div class="field">
-          <label class="field__label" for="meal-name-input">Descrição da refeição</label>
-          <input id="meal-name-input" class="input" type="text" required maxlength="80" placeholder="Ex: Arroz, feijão, frango grelhado e salada" />
+          <label class="field__label" for="meal-name-input">Descrição</label>
+          <input id="meal-name-input" class="input" type="text" required maxlength="80" placeholder="Ex: Frango, arroz e salada" />
         </div>
 
         <div class="field">
           <label class="field__label" for="meal-kcal-input">Calorias (kcal)</label>
-          <input id="meal-kcal-input" class="input tabular-nums" type="number" required min="1" max="6000" step="1" placeholder="Ex: 550" />
+          <input id="meal-kcal-input" class="input tabular-nums" type="number" inputmode="numeric" required min="1" max="6000" step="1" placeholder="550" />
         </div>
 
-        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+        <div class="sheet-actions">
           <button type="button" class="btn btn--glass" data-close-dialog="dialog-meal">Fechar</button>
-          <button type="submit" class="btn btn--primary">Salvar Refeição</button>
+          <button type="submit" class="btn btn--primary">Salvar</button>
         </div>
       </form>
     </div>
   `;
 
-  if (!dom.mealDialog.open) {
-    dom.mealDialog.showModal();
-  }
-  document.getElementById('meal-name-input')?.focus();
+  openDialog(dom.mealDialog);
 }
 
 function updateWorkoutEstimate() {
@@ -390,7 +400,6 @@ function openWorkoutModal() {
   if (!slot) return;
 
   const { data, ui } = store.getState();
-  const profile = data.profiles[slot];
   const dayRecord = data.days[slot]?.[ui.selectedDateKey] || {
     meals: [],
     workouts: [],
@@ -403,7 +412,6 @@ function openWorkoutModal() {
   modalState.workoutIntensity = 'moderate';
   modalState.workoutKcalEdited = false;
 
-  const body = document.getElementById('dialog-workout-body');
   const tilesHtml = Object.entries(WORKOUT_TYPES)
     .map(
       ([key, spec]) =>
@@ -411,19 +419,16 @@ function openWorkoutModal() {
     )
     .join('');
 
+  const body = document.getElementById('dialog-workout-body');
   body.innerHTML = `
     <div class="form-stack">
-      <div style="font-size:0.82rem;color:var(--ink-secondary);font-weight:700;">
-        Registrando para <strong>${escapeHtml(profile.name)}</strong> · ${escapeHtml(formatDatePtBr(ui.selectedDateKey, 'short'))}
-      </div>
-
-      <div class="modal-special-card ${restActive ? 'modal-special-card--active-rest' : ''}">
-        <div style="display:flex;align-items:center;gap:10px;min-width:0;">
-          <span class="squircle-badge" style="color:#10B981;">${ICONS.rest}</span>
-          <div style="min-width:0;">
-            <div style="font-size:0.9rem;font-weight:800;">Dia de Descanso</div>
-            <div style="font-size:0.75rem;color:var(--ink-secondary);">
-              ${restActive ? 'Descanso programado ativo hoje' : 'Mantendo as kcal na faixa, o dia conta como Verde'}
+      <div class="special-toggle ${restActive ? 'special-toggle--rest' : ''}">
+        <div style="display:flex;align-items:center;gap:9px;min-inline-size:0;">
+          <span style="color:#10B981;display:inline-flex;">${ICONS.rest}</span>
+          <div style="min-inline-size:0;">
+            <div style="font-size:0.86rem;font-weight:800;">Dia de descanso</div>
+            <div style="font-size:0.72rem;color:var(--ink-secondary);">
+              ${restActive ? 'Ativo hoje' : 'Bateu kcal = dia Verde'}
             </div>
           </div>
         </div>
@@ -432,30 +437,27 @@ function openWorkoutModal() {
           id="btn-modal-toggle-rest"
           class="btn ${restActive ? 'btn--primary' : 'btn--glass'} btn--sm"
         >
-          ${restActive ? 'Ativo · Desfazer' : 'Usar descanso'}
+          ${restActive ? 'Desfazer' : 'Ativar'}
         </button>
       </div>
 
       <form id="form-workout" class="form-stack">
-        <div class="field">
-          <span class="field__label">Modalidade</span>
-          <div class="workout-type-grid">${tilesHtml}</div>
-        </div>
+        <div class="workout-grid">${tilesHtml}</div>
 
         <div class="form-grid-2">
           <div class="field">
-            <label class="field__label" for="workout-duration-input">Duração (minutos)</label>
-            <input id="workout-duration-input" class="input tabular-nums" type="number" required min="5" max="360" value="45" />
-            <div class="chip-group">
-              <button type="button" class="chip-btn" data-dur="30">30 min</button>
-              <button type="button" class="chip-btn" data-dur="45">45 min</button>
-              <button type="button" class="chip-btn" data-dur="60">60 min</button>
+            <label class="field__label" for="workout-duration-input">Duração (min)</label>
+            <input id="workout-duration-input" class="input tabular-nums" type="number" inputmode="numeric" required min="5" max="360" value="45" />
+            <div class="chip-row">
+              <button type="button" class="chip-btn" data-dur="30">30</button>
+              <button type="button" class="chip-btn" data-dur="45">45</button>
+              <button type="button" class="chip-btn" data-dur="60">60</button>
             </div>
           </div>
 
           <div class="field">
             <span class="field__label">Intensidade</span>
-            <div class="chip-group">
+            <div class="chip-row">
               ${Object.entries(INTENSITY_LABELS)
                 .map(
                   ([k, label]) =>
@@ -466,28 +468,26 @@ function openWorkoutModal() {
           </div>
         </div>
 
-        <div class="preview-box">
+        <div class="preview-strip">
           <div>
-            <div style="font-size:0.78rem;color:var(--ink-secondary);font-weight:700;">Gasto estimado (MET)</div>
-            <div id="workout-preview-kcal" class="tabular-nums" style="font-size:1.15rem;font-weight:800;">0 kcal</div>
+            <div style="font-size:0.72rem;color:var(--ink-secondary);font-weight:700;">Gasto estimado</div>
+            <div id="workout-preview-kcal" class="tabular-nums" style="font-size:1.1rem;font-weight:800;">0 kcal</div>
           </div>
-          <div class="field" style="width:130px;">
-            <label class="field__label" for="workout-kcal-input">Ajustar kcal</label>
-            <input id="workout-kcal-input" class="input tabular-nums" type="number" min="0" max="3000" required />
+          <div class="field" style="width:116px;">
+            <label class="field__label" for="workout-kcal-input">Ajustar</label>
+            <input id="workout-kcal-input" class="input tabular-nums" type="number" inputmode="numeric" min="0" max="3000" required />
           </div>
         </div>
 
-        <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <div class="sheet-actions">
           <button type="button" class="btn btn--glass" data-close-dialog="dialog-workout">Fechar</button>
-          <button type="submit" class="btn btn--primary">Concluir Treino</button>
+          <button type="submit" class="btn btn--primary">Salvar treino</button>
         </div>
       </form>
     </div>
   `;
 
-  if (!dom.workoutDialog.open) {
-    dom.workoutDialog.showModal();
-  }
+  openDialog(dom.workoutDialog);
   updateWorkoutEstimate();
 }
 
@@ -496,12 +496,13 @@ function updateSettingsPreview() {
   const form = document.getElementById('form-settings');
   if (!preview || !form) return;
 
+  const selectedFactor = form.querySelector('input[name="activityFactor"]:checked')?.value;
   const draftProfile = {
     sex: form.sex.value,
     age: Number(form.age.value),
     weightKg: Number(form.weightKg.value),
     heightCm: Number(form.heightCm.value),
-    activityFactor: Number(form.activityFactor.value),
+    activityFactor: Number(selectedFactor) || 1.25,
     recompAdjustmentKcal: Number(form.recompAdjustmentKcal.value),
     manualGoalKcal: Number(form.manualGoalKcal.value) || 0,
     includeWorkoutKcal: form.includeWorkoutKcal.checked,
@@ -512,13 +513,13 @@ function updateSettingsPreview() {
   const bmr = calculateBmr(draftProfile);
   const targets = calculateDailyTargets(draftProfile);
   preview.innerHTML = `
-    <div>
-      <div style="font-size:0.78rem;color:var(--ink-secondary);font-weight:700;">Prévia Metabólica (Mifflin-St Jeor)</div>
-      <div class="tabular-nums" style="font-size:0.95rem;font-weight:800;">
-        TMB: ${bmr} kcal · Base: ${targets.baseMaintenance} kcal · Meta diária: ${targets.baseGoal} kcal
+    <div style="width:100%;">
+      <div class="tabular-nums" style="display:flex;justify-content:space-between;font-size:0.88rem;font-weight:800;">
+        <span>Meta diária: ${targets.baseGoal} kcal</span>
+        <span style="color:var(--ink-secondary);">TMB ${bmr}</span>
       </div>
-      <div class="tabular-nums" style="font-size:0.78rem;color:var(--ink-secondary);">
-        Faixa conforme sem treino: ${targets.minAccepted} – ${targets.maxAccepted} kcal
+      <div class="tabular-nums" style="font-size:0.74rem;color:var(--ink-secondary);margin-top:2px;">
+        Gasto base ${targets.baseMaintenance} kcal · Faixa ${targets.minAccepted}–${targets.maxAccepted} kcal
       </div>
     </div>
   `;
@@ -530,103 +531,126 @@ function openSettingsModal() {
 
   const { data } = store.getState();
   const p = data.profiles[slot];
+  const currentFactor = Number(p.activityFactor) || 1.25;
+
+  const activityCardsHtml = ACTIVITY_FACTORS.map((f) => {
+    const checked = Math.abs(currentFactor - f.value) < 0.01 ? 'checked' : '';
+    return `
+      <label class="activity-opt">
+        <input type="radio" name="activityFactor" value="${f.value}" ${checked} />
+        <div>
+          <div class="activity-opt__head">
+            <span>${escapeHtml(f.label)}</span>
+            <span class="activity-opt__badge tabular-nums">${escapeHtml(f.tag)}</span>
+          </div>
+          <div class="activity-opt__desc">${escapeHtml(f.desc)}</div>
+        </div>
+      </label>
+    `;
+  }).join('');
 
   const body = document.getElementById('dialog-settings-body');
   body.innerHTML = `
     <form id="form-settings" class="form-stack">
-      <div class="pill-badge pill-badge--neutral" style="align-self:flex-start;">
-        Editando apenas o seu perfil: ${escapeHtml(p.name)}
+      <div class="sheet-section-label">Seus dados (${escapeHtml(p.name)})</div>
+
+      <div class="field">
+        <label class="field__label" for="set-name">Nome</label>
+        <input id="set-name" name="name" class="input" type="text" required maxlength="40" value="${escapeHtml(p.name)}" />
       </div>
 
       <div class="form-grid-2">
         <div class="field">
-          <label class="field__label" for="set-name">Nome</label>
-          <input id="set-name" name="name" class="input" type="text" required maxlength="40" value="${escapeHtml(p.name)}" />
-        </div>
-        <div class="field">
-          <label class="field__label" for="set-sex">Sexo biológico (TMB)</label>
+          <label class="field__label" for="set-sex">Sexo (TMB)</label>
           <select id="set-sex" name="sex" class="select">
             <option value="male" ${p.sex === 'male' ? 'selected' : ''}>Masculino</option>
             <option value="female" ${p.sex === 'female' ? 'selected' : ''}>Feminino</option>
           </select>
         </div>
-      </div>
-
-      <div class="form-grid-2" style="grid-template-columns:repeat(3,minmax(0,1fr));">
         <div class="field">
           <label class="field__label" for="set-age">Idade</label>
-          <input id="set-age" name="age" class="input tabular-nums" type="number" min="14" max="100" required value="${p.age}" />
+          <input id="set-age" name="age" class="input tabular-nums" type="number" inputmode="numeric" min="14" max="100" required value="${p.age}" />
         </div>
+      </div>
+
+      <div class="form-grid-2">
         <div class="field">
           <label class="field__label" for="set-weight">Peso (kg)</label>
-          <input id="set-weight" name="weightKg" class="input tabular-nums" type="number" step="0.1" min="35" max="250" required value="${p.weightKg}" />
+          <input id="set-weight" name="weightKg" class="input tabular-nums" type="number" inputmode="decimal" step="0.1" min="35" max="250" required value="${p.weightKg}" />
         </div>
         <div class="field">
           <label class="field__label" for="set-height">Altura (cm)</label>
-          <input id="set-height" name="heightCm" class="input tabular-nums" type="number" min="120" max="230" required value="${p.heightCm}" />
+          <input id="set-height" name="heightCm" class="input tabular-nums" type="number" inputmode="numeric" min="120" max="230" required value="${p.heightCm}" />
+        </div>
+      </div>
+
+      <div class="sheet-section-label">Fator de atividade base</div>
+      <div class="activity-guide">
+        <p class="activity-guide__intro">
+          <strong>O que é isso?</strong> É o quanto você se movimenta na sua rotina <strong>fora da academia</strong> (trabalho, casa, caminhadas). Seus treinos são somados à parte quando você registra no app.
+        </p>
+        <div class="activity-options" role="radiogroup" aria-label="Fator de atividade base">
+          ${activityCardsHtml}
+        </div>
+        <p class="activity-guide__intro" style="font-size:0.72rem;">
+          <strong>Obs.:</strong> se você treina musculação mas trabalha sentado, <strong>não</strong> marque "Ativo" — escolha <strong>Sedentário (1.20)</strong> ou <strong>Leve (1.25)</strong>. Na dúvida, deixe em <strong>Leve</strong>.
+        </p>
+      </div>
+
+      <div class="sheet-section-label">Meta e tolerância</div>
+
+      <div class="form-grid-2">
+        <div class="field">
+          <label class="field__label" for="set-recomp">Ajuste (kcal)</label>
+          <input id="set-recomp" name="recompAdjustmentKcal" class="input tabular-nums" type="number" inputmode="numeric" min="-800" max="500" step="25" value="${p.recompAdjustmentKcal}" />
+          <span class="field__hint">Ex.: -250 para secar mantendo músculo</span>
+        </div>
+        <div class="field">
+          <label class="field__label" for="set-free">Livres / semana</label>
+          <input id="set-free" name="freeMealsPerWeek" class="input tabular-nums" type="number" inputmode="numeric" min="0" max="7" value="${p.freeMealsPerWeek}" />
         </div>
       </div>
 
       <div class="form-grid-2">
         <div class="field">
-          <label class="field__label" for="set-activity">Fator de atividade base</label>
-          <select id="set-activity" name="activityFactor" class="select">
-            ${ACTIVITY_FACTORS.map(
-              (f) => `<option value="${f.value}" ${Number(p.activityFactor) === f.value ? 'selected' : ''}>${f.label}</option>`
-            ).join('')}
-          </select>
-        </div>
-        <div class="field">
-          <label class="field__label" for="set-recomp">Ajuste recomposição (kcal)</label>
-          <input id="set-recomp" name="recompAdjustmentKcal" class="input tabular-nums" type="number" min="-800" max="500" step="25" value="${p.recompAdjustmentKcal}" />
-        </div>
-      </div>
-
-      <div class="form-grid-2">
-        <div class="field">
-          <label class="field__label" for="set-manual">Meta fixa opcional (0 = automático)</label>
-          <input id="set-manual" name="manualGoalKcal" class="input tabular-nums" type="number" min="0" max="6000" step="10" value="${p.manualGoalKcal || 0}" />
-        </div>
-        <div class="field">
-          <label class="field__label" for="set-free">Cota de refeições livres/semana</label>
-          <input id="set-free" name="freeMealsPerWeek" class="input tabular-nums" type="number" min="0" max="7" value="${p.freeMealsPerWeek}" />
-        </div>
-      </div>
-
-      <div class="form-grid-2">
-        <div class="field">
-          <label class="field__label" for="set-tol-mode">Tipo de margem de tolerância</label>
+          <label class="field__label" for="set-tol-mode">Tipo de margem</label>
           <select id="set-tol-mode" name="toleranceMode" class="select">
-            <option value="kcal" ${p.toleranceMode === 'kcal' ? 'selected' : ''}>Valor fixo (± kcal)</option>
+            <option value="kcal" ${p.toleranceMode === 'kcal' ? 'selected' : ''}>Fixa (± kcal)</option>
             <option value="percent" ${p.toleranceMode === 'percent' ? 'selected' : ''}>Percentual (± %)</option>
           </select>
         </div>
         <div class="field">
-          <label class="field__label" for="set-tol-val">Margem de tolerância</label>
-          <input id="set-tol-val" name="toleranceValue" class="input tabular-nums" type="number" min="0" max="1000" value="${p.toleranceValue}" />
+          <label class="field__label" for="set-tol-val">Margem</label>
+          <input id="set-tol-val" name="toleranceValue" class="input tabular-nums" type="number" inputmode="numeric" min="0" max="1000" value="${p.toleranceValue}" />
         </div>
       </div>
 
-      <label style="display:flex;align-items:center;gap:8px;font-size:0.84rem;font-weight:600;cursor:pointer;">
-        <input type="checkbox" name="includeWorkoutKcal" ${p.includeWorkoutKcal !== false ? 'checked' : ''} />
-        Somar kcal estimadas do treino na meta diária
-      </label>
+      <div class="field">
+        <label class="field__label" for="set-manual">Meta fixa manual (0 = automático)</label>
+        <input id="set-manual" name="manualGoalKcal" class="input tabular-nums" type="number" inputmode="numeric" min="0" max="6000" step="10" value="${p.manualGoalKcal || 0}" />
+      </div>
 
-      <label style="display:flex;align-items:center;gap:8px;font-size:0.84rem;font-weight:600;cursor:pointer;">
-        <input type="checkbox" name="allowYellowInStreak" ${p.allowYellowInStreak !== false ? 'checked' : ''} />
-        Dias Amarelos (0.5 pt) mantêm a constância sem vermelho
-      </label>
+      <div>
+        <label class="checkbox-row">
+          <input type="checkbox" name="includeWorkoutKcal" ${p.includeWorkoutKcal !== false ? 'checked' : ''} />
+          <span>Somar kcal do treino na meta do dia</span>
+        </label>
+        <label class="checkbox-row">
+          <input type="checkbox" name="allowYellowInStreak" ${p.allowYellowInStreak !== false ? 'checked' : ''} />
+          <span>Dia amarelo mantém constância ativa</span>
+        </label>
+      </div>
 
-      <div id="settings-metabolic-preview" class="preview-box"></div>
+      <div id="settings-metabolic-preview" class="preview-strip"></div>
 
-      <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <div class="sheet-actions">
         <button type="button" class="btn btn--glass" data-close-dialog="dialog-settings">Cancelar</button>
-        <button type="submit" class="btn btn--primary">Salvar Configurações</button>
+        <button type="submit" class="btn btn--primary">Salvar</button>
       </div>
     </form>
   `;
 
-  dom.settingsDialog.showModal();
+  openDialog(dom.settingsDialog);
   updateSettingsPreview();
 }
 
@@ -638,74 +662,58 @@ function openCloudModal() {
   const body = document.getElementById('dialog-cloud-body');
   body.innerHTML = `
     <div class="form-stack">
-      <div class="preview-box" style="flex-direction:column;align-items:flex-start;gap:4px;">
-        <div style="font-size:0.76rem;color:var(--ink-secondary);font-weight:700;">Firebase Cloud Firestore · ${escapeHtml(syncStatus.region)}</div>
-        <div style="font-size:0.96rem;font-weight:800;">${syncStatus.connected ? '🟢 ' : '🟡 '}${escapeHtml(syncStatus.message)}</div>
-        ${
-          ui.lockedUser
-            ? `<div style="font-size:0.76rem;color:var(--ink-secondary);">Aparelho travado em: <strong>${escapeHtml(myName)}</strong>${syncStatus.uid ? ` · ID ${escapeHtml(syncStatus.uid.slice(0, 8))}…` : ''}</div>`
-            : ''
-        }
+      <div class="preview-strip" style="flex-direction:column;align-items:flex-start;gap:3px;">
+        <div style="font-size:0.9rem;font-weight:800;">
+          ${syncStatus.connected ? '🟢 Conectado' : '🟡 Local'} · ${escapeHtml(syncStatus.region)}
+        </div>
+        <div style="font-size:0.75rem;color:var(--ink-secondary);">
+          ${escapeHtml(myName)}${syncStatus.uid ? ` · ${escapeHtml(syncStatus.uid.slice(0, 8))}` : ''}
+        </div>
       </div>
 
       ${
         syncStatus.connected
-          ? `
-        <div class="glass-subcard" style="padding:14px;display:flex;flex-direction:column;gap:8px;">
-          <div style="font-size:0.84rem;font-weight:800;">Sincronização Automática Ativa</div>
-          <div style="font-size:0.78rem;color:var(--ink-secondary);line-height:1.45;">
-            Todas as suas refeições, treinos e metas sincronizam em tempo real com o servidor seguro do Google em São Paulo. Somente os 2 aparelhos vinculados podem acessar esta sala.
-          </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:2px;">
-            <button type="button" class="btn btn--primary btn--sm" id="btn-sync-push" ${data.isDemoMode ? 'disabled' : ''}>Forçar envio dos meus dados</button>
-          </div>
-        </div>
-      `
+          ? `<button type="button" class="btn btn--primary" id="btn-sync-push" style="width:100%;" ${data.isDemoMode ? 'disabled' : ''}>Sincronizar agora</button>`
           : `
-        <form id="form-reconnect-cloud" class="glass-subcard form-stack" style="padding:14px;">
-          <div style="font-size:0.84rem;font-weight:800;">Reconectar este aparelho à nuvem</div>
-          <div style="font-size:0.76rem;color:var(--ink-secondary);">
-            Digite a Chave Secreta do Casal para vincular o perfil de <strong>${escapeHtml(myName)}</strong> ao Firestore.
+        <form id="form-reconnect-cloud" class="form-stack">
+          <div class="field">
+            <label class="field__label" for="reconnect-key-input">Chave secreta para reconectar</label>
+            <input
+              id="reconnect-key-input"
+              class="input tabular-nums"
+              type="text"
+              required
+              autocomplete="off"
+              autocapitalize="characters"
+              spellcheck="false"
+              maxlength="32"
+              placeholder="XXXX-XXXX-XXXX-XXXX"
+              style="text-align:center;letter-spacing:0.1em;font-weight:800;text-transform:uppercase;"
+            />
           </div>
-          <input
-            id="reconnect-key-input"
-            class="input tabular-nums"
-            type="text"
-            required
-            autocomplete="off"
-            autocapitalize="characters"
-            spellcheck="false"
-            maxlength="32"
-            placeholder="XXXX-XXXX-XXXX-XXXX"
-            style="text-align:center;letter-spacing:0.12em;font-weight:800;text-transform:uppercase;"
-          />
-          <button type="submit" class="btn btn--primary btn--sm">Reconectar Nuvem</button>
+          <button type="submit" class="btn btn--primary" style="width:100%;">Reconectar nuvem</button>
         </form>
       `
       }
 
-      <div class="glass-subcard" style="padding:14px;display:flex;flex-direction:column;gap:10px;">
-        <div style="font-size:0.84rem;font-weight:800;">Backup Manual JSON & Demonstração</div>
-        <div style="font-size:0.75rem;color:var(--ink-secondary);">
-          O modo demonstração é apenas visual e local — não altera os dados salvos na nuvem.
-        </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button type="button" class="btn btn--glass btn--sm" id="btn-export-json">Exportar Backup JSON</button>
-          <label class="btn btn--glass btn--sm" style="cursor:pointer;">
-            Importar Backup JSON
-            <input id="input-import-json" type="file" accept=".json,application/json" hidden />
-          </label>
-          ${
-            data.isDemoMode
-              ? `<button type="button" class="btn btn--primary btn--sm" data-action="reset-data">Sair da Demonstração</button>`
-              : `<button type="button" class="btn btn--glass btn--sm" data-action="load-demo">Ver Demo 18 Semanas</button>`
-          }
-        </div>
+      <div class="sheet-section-label">Backup e exemplo</div>
+      <div class="form-grid-2">
+        <button type="button" class="btn btn--glass" id="btn-export-json">Exportar JSON</button>
+        <label class="btn btn--glass" style="cursor:pointer;">
+          Importar JSON
+          <input id="input-import-json" type="file" accept=".json,application/json" hidden />
+        </label>
       </div>
+
+      ${
+        data.isDemoMode
+          ? `<button type="button" class="btn btn--primary" data-action="reset-data" style="width:100%;">Sair do exemplo</button>`
+          : `<button type="button" class="btn btn--glass" data-action="load-demo" style="width:100%;">Ver exemplo (18 semanas)</button>`
+      }
     </div>
   `;
 
-  dom.cloudDialog.showModal();
+  openDialog(dom.cloudDialog);
 }
 
 function openDayInspectModal(slot, dateKey) {
@@ -713,8 +721,7 @@ function openDayInspectModal(slot, dateKey) {
   const isMine = ui.lockedUser === slot;
   const todayKey = getLocalDateKey();
   const history = computeHistoryAndStreaks(data, todayKey);
-  const slotResult = history[slot];
-  const ev = slotResult.evalMap[dateKey];
+  const ev = history[slot].evalMap[dateKey];
   const dayRecord = data.days[slot]?.[dateKey] || {
     meals: [],
     workouts: [],
@@ -728,65 +735,67 @@ function openDayInspectModal(slot, dateKey) {
 
   const statusText =
     ev?.status === 'green'
-      ? 'Verde (1.0 pt)'
+      ? 'Verde · 1.0 pt'
       : ev?.status === 'yellow'
-        ? 'Amarelo (0.5 pt)'
+        ? 'Amarelo · 0.5 pt'
         : ev?.status === 'red'
-          ? 'Vermelho (0.0 pt)'
-          : 'Em andamento / Sem registro';
+          ? 'Vermelho · 0.0 pt'
+          : 'Sem registro';
 
   const body = document.getElementById('dialog-day-body');
   body.innerHTML = `
     <div class="form-stack">
-      <div>
-        <div style="font-size:0.8rem;color:var(--ink-secondary);font-weight:700;">${escapeHtml(profile.name)} · ${escapeHtml(formatDatePtBr(dateKey, 'long'))}</div>
-        <div style="font-size:1.25rem;font-weight:800;margin-top:4px;">${statusText}</div>
-        ${ev ? `<div style="font-size:0.86rem;color:var(--ink-secondary);margin-top:4px;">${escapeHtml(ev.reason)}</div>` : ''}
-        ${ev?.shieldProtected ? `<div class="pill-badge pill-badge--neutral" style="margin-top:8px;">Constância protegida por Escudo</div>` : ''}
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <div>
+          <div style="font-size:0.78rem;color:var(--ink-secondary);font-weight:700;">${escapeHtml(profile.name)}</div>
+          <div style="font-size:1.05rem;font-weight:800;">${escapeHtml(formatDatePtBr(dateKey, 'long'))}</div>
+        </div>
+        <span class="pill ${ev?.status === 'green' ? 'pill--green' : ev?.status === 'yellow' ? 'pill--yellow' : ev?.status === 'red' ? 'pill--red' : 'pill--neutral'}">${statusText}</span>
       </div>
+
+      ${ev?.shieldProtected ? `<span class="pill pill--neutral" style="align-self:flex-start;">Protegido por escudo</span>` : ''}
 
       ${
         ev
           ? `
-        <div class="form-grid-2">
-          <div class="glass-subcard mini-stat">
-            <span class="mini-stat__label">Calorias</span>
-            <span class="mini-stat__val tabular-nums">${ev.consumedKcal} / ${ev.targetKcal} kcal</span>
+        <div class="form-grid-2 tabular-nums">
+          <div class="preview-strip" style="flex-direction:column;align-items:flex-start;gap:2px;">
+            <span style="font-size:0.7rem;color:var(--ink-muted);font-weight:700;">CALORIAS</span>
+            <span style="font-size:0.96rem;font-weight:800;">${ev.consumedKcal} / ${ev.targetKcal}</span>
           </div>
-          <div class="glass-subcard mini-stat">
-            <span class="mini-stat__label">Treinos / Descanso</span>
-            <span class="mini-stat__val">${dayRecord.workouts.length > 0 ? `${dayRecord.workouts.length} treino(s) (+${ev.workoutKcal} kcal)` : dayRecord.isRestDay ? 'Dia de descanso' : 'Sem treino'}</span>
+          <div class="preview-strip" style="flex-direction:column;align-items:flex-start;gap:2px;">
+            <span style="font-size:0.7rem;color:var(--ink-muted);font-weight:700;">ATIVIDADE</span>
+            <span style="font-size:0.96rem;font-weight:800;">${dayRecord.workouts.length > 0 ? `+${ev.workoutKcal} kcal` : dayRecord.isRestDay ? 'Descanso' : '—'}</span>
           </div>
         </div>
       `
           : ''
       }
 
-      <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <div class="sheet-actions">
         <button type="button" class="btn btn--glass" data-close-dialog="dialog-day">Fechar</button>
         <button type="button" class="btn btn--primary" id="btn-go-inspect-day">
-          ${isMine ? 'Editar Registros deste Dia' : 'Ver Dia (Somente leitura)'}
+          ${isMine ? 'Editar dia' : 'Abrir dia'}
         </button>
       </div>
     </div>
   `;
 
-  dom.dayDialog.showModal();
+  openDialog(dom.dayDialog);
 }
 
 function openFlameTiersModal(currentDays) {
   const { ui } = store.getState();
   const body = document.getElementById('dialog-flame-tiers-body');
   body.innerHTML = renderFlameTiersList(Number(currentDays) || 0, ui.colorMode);
-  dom.flameTiersDialog.showModal();
+  openDialog(dom.flameTiersDialog);
 }
 
 /* ==========================================================================
-   Event Wiring
+   Events
    ========================================================================== */
 
 document.addEventListener('click', (event) => {
-  // Startup identity picker clicks
   const pickIdentityEl = event.target.closest('[data-pick-identity]');
   if (pickIdentityEl) {
     modalState.pendingIdentity = pickIdentityEl.dataset.pickIdentity;
@@ -794,8 +803,7 @@ document.addEventListener('click', (event) => {
     return;
   }
 
-  // Toggle "+" Speed-Dial menu (Mobile Dock FAB & Desktop Floating FAB)
-  if (event.target.closest('#dock-fab') || event.target.closest('#desktop-fab')) {
+  if (event.target.closest('#dock-fab')) {
     if (!getLockedSlotOrPrompt()) return;
     setFabMenuOpen(!modalState.fabMenuOpen);
     return;
@@ -806,7 +814,6 @@ document.addEventListener('click', (event) => {
     return;
   }
 
-  // Embedded modal toggles: Free Meal (inside Meal) & Rest Day (inside Workout)
   if (event.target.closest('#btn-modal-toggle-free')) {
     const slot = getLockedSlotOrPrompt();
     if (!slot) return;
@@ -816,12 +823,11 @@ document.addEventListener('click', (event) => {
     const freeInfo = computeWeeklyFreeMeals(data.days, slot, dateKey, data.profiles[slot].freeMealsPerWeek);
 
     if (!currentDay?.usedFreeMeal && freeInfo.remainingCount <= 0) {
-      showToast('Cota semanal de refeições livres já utilizada.');
+      showToast('Sem refeições livres esta semana.');
       return;
     }
     store.toggleFreeMeal(slot, dateKey);
-    const nowActive = !currentDay?.usedFreeMeal;
-    showToast(nowActive ? 'Refeição livre ativada! Dia contabilizado como Verde.' : 'Refeição livre desmarcada.');
+    showToast(!currentDay?.usedFreeMeal ? 'Refeição livre ativada!' : 'Refeição livre desmarcada.');
     openMealModal();
     return;
   }
@@ -833,24 +839,28 @@ document.addEventListener('click', (event) => {
     const dateKey = ui.selectedDateKey;
     const wasActive = Boolean(data.days[slot]?.[dateKey]?.isRestDay);
     store.toggleRestDay(slot, dateKey);
-    showToast(!wasActive ? 'Dia de descanso ativado!' : 'Dia de descanso desmarcado.');
+    showToast(!wasActive ? 'Dia de descanso ativado!' : 'Descanso desmarcado.');
     openWorkoutModal();
     return;
   }
 
   const closeId = event.target.closest('[data-close-dialog]')?.dataset.closeDialog;
   if (closeId && closeId !== 'dialog-identity') {
-    document.getElementById(closeId)?.close();
+    closeTopLayer(document.getElementById(closeId));
     return;
   }
 
   const actionEl = event.target.closest('[data-action]');
   if (actionEl) {
-    const { action, tab, slot, id, date, days } = actionEl.dataset;
+    const { action, tab, slot, id, date, days, filter } = actionEl.dataset;
 
     if (action === 'switch-tab') {
       setFabMenuOpen(false);
       store.setTab(tab);
+      return;
+    }
+    if (action === 'hm-filter') {
+      store.setHeatmapFilter(filter);
       return;
     }
     if (action === 'open-meal') {
@@ -873,17 +883,13 @@ document.addEventListener('click', (event) => {
       return;
     }
     if (action === 'delete-meal') {
-      if (!store.removeMeal(slot, store.getState().ui.selectedDateKey, id)) {
-        showToast('Você só pode alterar os seus próprios registros.');
-      } else {
+      if (store.removeMeal(slot, store.getState().ui.selectedDateKey, id)) {
         showToast('Refeição removida.');
       }
       return;
     }
     if (action === 'delete-workout') {
-      if (!store.removeWorkout(slot, store.getState().ui.selectedDateKey, id)) {
-        showToast('Você só pode alterar os seus próprios registros.');
-      } else {
+      if (store.removeWorkout(slot, store.getState().ui.selectedDateKey, id)) {
         showToast('Treino removido.');
       }
       return;
@@ -894,15 +900,15 @@ document.addEventListener('click', (event) => {
     }
     if (action === 'load-demo') {
       store.loadDemoData18Weeks(getLocalDateKey());
-      dom.cloudDialog.close();
-      showToast('Demonstração de 18 semanas carregada (foguinho no dia 17!).');
+      closeTopLayer(dom.cloudDialog);
+      showToast('Exemplo carregado (local).');
       return;
     }
     if (action === 'reset-data') {
       const wasDemo = store.getState().data.isDemoMode;
       store.resetAllData();
-      dom.cloudDialog.close();
-      showToast(wasDemo ? 'De volta aos seus dados reais.' : 'Seus registros locais foram limpos.');
+      closeTopLayer(dom.cloudDialog);
+      showToast(wasDemo ? 'De volta aos dados reais.' : 'Registros limpos.');
       return;
     }
     if (action === 'dismiss-demo-banner') {
@@ -911,7 +917,6 @@ document.addEventListener('click', (event) => {
     }
   }
 
-  // Modal internal delegated chips/tiles
   const presetBtn = event.target.closest('[data-preset-name]');
   if (presetBtn) {
     document.getElementById('meal-name-input').value = presetBtn.dataset.presetName;
@@ -949,25 +954,29 @@ document.addEventListener('click', (event) => {
   if (event.target.closest('#btn-go-inspect-day')) {
     store.setSelectedDate(modalState.inspectDateKey);
     store.setTab(modalState.inspectSlot);
-    dom.dayDialog.close();
+    closeTopLayer(dom.dayDialog);
   }
 });
 
-// Close "+" speed-dial on Escape; block Escape on mandatory identity dialog
-document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') {
-    if (!store.getState().ui.lockedUser && dom.identityDialog.open) {
-      event.preventDefault();
-      event.stopPropagation();
-      return;
+// Escape key handling (blocks closing mandatory identity dialog)
+document.addEventListener(
+  'keydown',
+  (event) => {
+    if (event.key === 'Escape') {
+      if (!store.getState().ui.lockedUser && dom.identityDialog.open) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      if (modalState.fabMenuOpen) {
+        setFabMenuOpen(false);
+      }
     }
-    if (modalState.fabMenuOpen) {
-      setFabMenuOpen(false);
-    }
-  }
-}, true);
+  },
+  true
+);
 
-// Prevent dismissing startup identity dialog with Esc or browser CloseWatcher
+// Non-dismissible startup lock dialog
 dom.identityDialog.addEventListener('cancel', (event) => {
   if (!store.getState().ui.lockedUser) {
     event.preventDefault();
@@ -984,7 +993,20 @@ dom.identityDialog.addEventListener('close', () => {
   }
 });
 
-// Header Controls
+// Route dismissible sheet Esc & backdrop clicks through closeTopLayer()
+DISMISSIBLE_DIALOGS.forEach((dlg) => {
+  dlg.addEventListener('cancel', (event) => {
+    event.preventDefault();
+    closeTopLayer(dlg);
+  });
+  dlg.addEventListener('click', (event) => {
+    if (event.target === dlg) {
+      closeTopLayer(dlg);
+    }
+  });
+});
+
+// Top bar controls
 dom.btnDatePrev.addEventListener('click', () => {
   const { ui } = store.getState();
   store.setSelectedDate(addDays(ui.selectedDateKey, -1));
@@ -994,25 +1016,36 @@ dom.btnDateNext.addEventListener('click', () => {
   const { ui } = store.getState();
   const todayKey = getLocalDateKey();
   const next = addDays(ui.selectedDateKey, 1);
-  if (next <= todayKey) {
-    store.setSelectedDate(next);
+  if (next <= todayKey) store.setSelectedDate(next);
+});
+
+dom.btnDateLabel.addEventListener('click', () => {
+  const todayKey = getLocalDateKey();
+  if (store.getState().ui.selectedDateKey !== todayKey) {
+    store.setSelectedDate(todayKey);
+    showToast('De volta para hoje.');
   }
 });
 
-dom.btnDateToday.addEventListener('click', () => {
-  store.setSelectedDate(getLocalDateKey());
-});
-
-dom.btnColorMode.addEventListener('click', () => {
-  store.toggleColorMode();
-});
+dom.btnColorMode.addEventListener('click', () => store.toggleColorMode());
 
 dom.btnCloudSync.addEventListener('click', () => {
   setFabMenuOpen(false);
   openCloudModal();
 });
 
-// Modal Forms Input & Submission
+// Cross-tab & OS color-scheme sync (never erases a stored manual override)
+window.addEventListener('storage', (event) => {
+  if (event.key === 'color-scheme') {
+    store.syncColorSchemeFromEnv();
+  }
+});
+
+window.matchMedia?.('(prefers-color-scheme: dark)')?.addEventListener('change', () => {
+  store.syncColorSchemeFromEnv();
+});
+
+// Forms
 document.addEventListener('input', (event) => {
   if (event.target.id === 'workout-duration-input') {
     updateWorkoutEstimate();
@@ -1027,15 +1060,14 @@ document.addEventListener('change', (event) => {
   if (event.target.closest('#form-settings')) {
     updateSettingsPreview();
   }
-
   if (event.target.id === 'input-import-json') {
     const file = event.target.files?.[0];
     if (!file) return;
     file.text().then((txt) => {
       try {
         store.importBackupJson(txt);
-        dom.cloudDialog.close();
-        showToast('Backup importado com sucesso!');
+        closeTopLayer(dom.cloudDialog);
+        showToast('Backup importado!');
       } catch (err) {
         showToast(err.message);
       }
@@ -1044,75 +1076,11 @@ document.addEventListener('change', (event) => {
 });
 
 document.addEventListener('submit', async (event) => {
-  if (event.target.id === 'form-meal') {
-    event.preventDefault();
-    const slot = getLockedSlotOrPrompt();
-    if (!slot) return;
-    const name = document.getElementById('meal-name-input').value.trim();
-    const kcal = Number(document.getElementById('meal-kcal-input').value);
-    const { ui } = store.getState();
-    store.addMeal(slot, ui.selectedDateKey, {
-      name,
-      kcal,
-      time: formatTimeNow()
-    });
-    dom.mealDialog.close();
-    showToast(`Refeição (+${kcal} kcal) registrada!`);
-    return;
-  }
-
-  if (event.target.id === 'form-workout') {
-    event.preventDefault();
-    const slot = getLockedSlotOrPrompt();
-    if (!slot) return;
-    const durationMin = Number(document.getElementById('workout-duration-input').value);
-    const kcal = Number(document.getElementById('workout-kcal-input').value);
-    const spec = WORKOUT_TYPES[modalState.workoutType] || WORKOUT_TYPES.strength;
-    const { ui } = store.getState();
-    store.addWorkout(slot, ui.selectedDateKey, {
-      type: modalState.workoutType,
-      label: spec.label,
-      durationMin,
-      intensity: modalState.workoutIntensity,
-      kcal,
-      time: formatTimeNow()
-    });
-    dom.workoutDialog.close();
-    showToast(`${spec.label} (+${kcal} kcal) concluído!`);
-    return;
-  }
-
-  if (event.target.id === 'form-settings') {
-    event.preventDefault();
-    const slot = getLockedSlotOrPrompt();
-    if (!slot) return;
-    const form = event.target;
-    store.updateProfile(slot, {
-      name: form.name.value.trim() || (slot === 'male' ? 'Gabriel' : 'Fernanda'),
-      sex: form.sex.value,
-      age: Number(form.age.value),
-      weightKg: Number(form.weightKg.value),
-      heightCm: Number(form.heightCm.value),
-      activityFactor: Number(form.activityFactor.value),
-      recompAdjustmentKcal: Number(form.recompAdjustmentKcal.value),
-      manualGoalKcal: Number(form.manualGoalKcal.value) || 0,
-      freeMealsPerWeek: Number(form.freeMealsPerWeek.value),
-      toleranceMode: form.toleranceMode.value,
-      toleranceValue: Number(form.toleranceValue.value),
-      includeWorkoutKcal: form.includeWorkoutKcal.checked,
-      allowYellowInStreak: form.allowYellowInStreak.checked
-    });
-    dom.settingsDialog.close();
-    showToast('Configurações metabólicas atualizadas!');
-    return;
-  }
-
   if (event.target.id === 'form-unlock-identity') {
     event.preventDefault();
     if (modalState.unlockBusy) return;
     const slot = modalState.pendingIdentity;
-    const keyInput = document.getElementById('identity-key-input');
-    const rawKey = keyInput ? keyInput.value : '';
+    const rawKey = document.getElementById('identity-key-input')?.value || '';
     modalState.pendingKey = rawKey;
     modalState.unlockBusy = true;
     openIdentityModal('');
@@ -1121,12 +1089,11 @@ document.addEventListener('submit', async (event) => {
       modalState.unlockBusy = false;
       modalState.pendingKey = '';
       store.lockUserOnce(slot);
-      dom.identityDialog.close();
-      const { data } = store.getState();
-      showToast(`Bem-vindo(a), ${data.profiles[slot].name}! Nuvem sincronizada.`);
+      closeTopLayer(dom.identityDialog);
+      showToast(`Olá, ${store.getState().data.profiles[slot].name}!`);
     } catch (err) {
       modalState.unlockBusy = false;
-      openIdentityModal(err.message || 'Chave inválida. Tente novamente.');
+      openIdentityModal(err.message || 'Chave inválida.');
     }
     return;
   }
@@ -1139,11 +1106,72 @@ document.addEventListener('submit', async (event) => {
     try {
       await cloudSync.unlockWithCoupleKey(slot, rawKey);
       openCloudModal();
-      showToast('Reconectado à nuvem em tempo real!');
+      showToast('Reconectado!');
     } catch (err) {
-      showToast(err.message || 'Não foi possível reconectar.');
+      showToast(err.message || 'Chave inválida.');
     }
     return;
+  }
+
+  if (event.target.id === 'form-meal') {
+    event.preventDefault();
+    const slot = getLockedSlotOrPrompt();
+    if (!slot) return;
+    const name = document.getElementById('meal-name-input').value.trim();
+    const kcal = Number(document.getElementById('meal-kcal-input').value);
+    store.addMeal(slot, store.getState().ui.selectedDateKey, {
+      name,
+      kcal,
+      time: formatTimeNow()
+    });
+    closeTopLayer(dom.mealDialog);
+    showToast(`+${kcal} kcal adicionado.`);
+    return;
+  }
+
+  if (event.target.id === 'form-workout') {
+    event.preventDefault();
+    const slot = getLockedSlotOrPrompt();
+    if (!slot) return;
+    const durationMin = Number(document.getElementById('workout-duration-input').value);
+    const kcal = Number(document.getElementById('workout-kcal-input').value);
+    const spec = WORKOUT_TYPES[modalState.workoutType] || WORKOUT_TYPES.strength;
+    store.addWorkout(slot, store.getState().ui.selectedDateKey, {
+      type: modalState.workoutType,
+      label: spec.label,
+      durationMin,
+      intensity: modalState.workoutIntensity,
+      kcal,
+      time: formatTimeNow()
+    });
+    closeTopLayer(dom.workoutDialog);
+    showToast(`${spec.label} salvo (+${kcal} kcal).`);
+    return;
+  }
+
+  if (event.target.id === 'form-settings') {
+    event.preventDefault();
+    const slot = getLockedSlotOrPrompt();
+    if (!slot) return;
+    const form = event.target;
+    const factorVal = Number(form.querySelector('input[name="activityFactor"]:checked')?.value) || 1.25;
+    store.updateProfile(slot, {
+      name: form.name.value.trim() || (slot === 'male' ? 'Gabriel' : 'Fernanda'),
+      sex: form.sex.value,
+      age: Number(form.age.value),
+      weightKg: Number(form.weightKg.value),
+      heightCm: Number(form.heightCm.value),
+      activityFactor: factorVal,
+      recompAdjustmentKcal: Number(form.recompAdjustmentKcal.value),
+      manualGoalKcal: Number(form.manualGoalKcal.value) || 0,
+      freeMealsPerWeek: Number(form.freeMealsPerWeek.value),
+      toleranceMode: form.toleranceMode.value,
+      toleranceValue: Number(form.toleranceValue.value),
+      includeWorkoutKcal: form.includeWorkoutKcal.checked,
+      allowYellowInStreak: form.allowYellowInStreak.checked
+    });
+    closeTopLayer(dom.settingsDialog);
+    showToast('Ajustes salvos!');
   }
 });
 
@@ -1153,7 +1181,7 @@ dom.cloudDialog.addEventListener('click', async (event) => {
   try {
     if (id === 'btn-sync-push') {
       await cloudSync.pushOwnSlotNow();
-      showToast('Seus dados foram sincronizados com o Firebase!');
+      showToast('Sincronizado com sucesso!');
     } else if (id === 'btn-export-json') {
       const blob = new Blob([store.exportBackupJson()], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -1165,22 +1193,11 @@ dom.cloudDialog.addEventListener('click', async (event) => {
       showToast('Backup JSON baixado!');
     }
   } catch (err) {
-    showToast(err.message || 'Erro na operação da nuvem.');
+    showToast(err.message || 'Erro ao sincronizar.');
   }
 });
 
-// Close dismissible dialogs on backdrop click (NEVER dialog-identity)
-[dom.mealDialog, dom.workoutDialog, dom.settingsDialog, dom.cloudDialog, dom.dayDialog, dom.flameTiersDialog].forEach(
-  (dlg) => {
-    dlg.addEventListener('click', (event) => {
-      if (event.target === dlg) {
-        dlg.close();
-      }
-    });
-  }
-);
-
-// Subscriptions & Boot
+// Boot
 store.subscribe(() => renderMain());
 cloudSync.subscribeStatus(() => renderMain());
 

@@ -92,16 +92,37 @@ function loadPersistedData() {
   }
 }
 
+function getSystemColorScheme() {
+  try {
+    return window.matchMedia?.('(prefers-color-scheme: dark)')?.matches ? 'dark' : 'light';
+  } catch {
+    return 'light';
+  }
+}
+
+function readStoredColorSchemeOverride() {
+  try {
+    const val = localStorage.getItem('color-scheme');
+    return val === 'light' || val === 'dark' ? val : null;
+  } catch {
+    return null;
+  }
+}
+
 function loadPersistedUi() {
   const todayKey = getLocalDateKey();
   const lockedUser = loadLockedUser();
+  const schemeOverride = readStoredColorSchemeOverride();
+  const resolvedMode = schemeOverride || getSystemColorScheme();
   try {
     const raw = localStorage.getItem(STORAGE_UI_KEY);
     if (!raw) {
       return {
         activeTab: 'couple',
         lockedUser,
-        colorMode: 'light',
+        colorMode: resolvedMode,
+        colorSchemeOverride: schemeOverride,
+        heatmapFilter: 'both',
         selectedDateKey: todayKey,
         demoBannerDismissed: false
       };
@@ -110,7 +131,9 @@ function loadPersistedUi() {
     return {
       activeTab: ['couple', 'male', 'female'].includes(parsed.activeTab) ? parsed.activeTab : 'couple',
       lockedUser,
-      colorMode: parsed.colorMode === 'dark' ? 'dark' : 'light',
+      colorMode: resolvedMode,
+      colorSchemeOverride: schemeOverride,
+      heatmapFilter: ['both', 'male', 'female'].includes(parsed.heatmapFilter) ? parsed.heatmapFilter : 'both',
       selectedDateKey: todayKey,
       demoBannerDismissed: Boolean(parsed.demoBannerDismissed)
     };
@@ -118,7 +141,9 @@ function loadPersistedUi() {
     return {
       activeTab: 'couple',
       lockedUser,
-      colorMode: 'light',
+      colorMode: resolvedMode,
+      colorSchemeOverride: schemeOverride,
+      heatmapFilter: 'both',
       selectedDateKey: todayKey,
       demoBannerDismissed: false
     };
@@ -232,7 +257,7 @@ export function createAppStore() {
         STORAGE_UI_KEY,
         JSON.stringify({
           activeTab: ui.activeTab,
-          colorMode: ui.colorMode,
+          heatmapFilter: ui.heatmapFilter,
           demoBannerDismissed: ui.demoBannerDismissed
         })
       );
@@ -321,7 +346,36 @@ export function createAppStore() {
     },
 
     toggleColorMode() {
-      ui = { ...ui, colorMode: ui.colorMode === 'dark' ? 'light' : 'dark' };
+      const systemPref = getSystemColorScheme();
+      const target = ui.colorMode === 'dark' ? 'light' : 'dark';
+      let nextOverride = null;
+      try {
+        if (target !== systemPref) {
+          localStorage.setItem('color-scheme', target);
+          nextOverride = target;
+        } else {
+          localStorage.removeItem('color-scheme');
+          nextOverride = null;
+        }
+      } catch {
+        nextOverride = target !== systemPref ? target : null;
+      }
+      ui = { ...ui, colorMode: target, colorSchemeOverride: nextOverride };
+      notify(null);
+    },
+
+    syncColorSchemeFromEnv() {
+      const override = readStoredColorSchemeOverride();
+      const resolved = override || getSystemColorScheme();
+      if (ui.colorMode !== resolved || ui.colorSchemeOverride !== override) {
+        ui = { ...ui, colorMode: resolved, colorSchemeOverride: override };
+        notify(null);
+      }
+    },
+
+    setHeatmapFilter(filter) {
+      if (!['both', 'male', 'female'].includes(filter)) return;
+      ui = { ...ui, heatmapFilter: filter };
       persistUi();
       notify(null);
     },
