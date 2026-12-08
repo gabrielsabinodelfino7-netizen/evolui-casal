@@ -47,8 +47,18 @@ rules_version = '2';
 //   - dateKey: string (required, immutable, YYYY-MM-DD, dayDocId == slot + '_' + dateKey)
 //   - isRestDay: bool (required)
 //   - usedFreeMeal: bool (required)
-//   - meals: list (required, size <= 40) - client-sanitized meal maps
+//   - meals: list (required, size <= 40) - client-sanitized meal maps (may optionally carry category, templateId, and ingredients)
 //   - workouts: list (required, size <= 20) - client-sanitized workout maps
+//   - updatedAt: timestamp (required, == request.time)
+//   - updatedByUid: string (required, 1..128 chars, == request.auth.uid)
+//
+// Subcollection: couples/{coupleId}/foodLibrary
+// Document ID: {slot} in ['male', 'female']
+// Access: private per partner (own claimed slot only; list/delete denied)
+// Fields (exact 5 fields required; no extraneous keys; no PII):
+//   - slot: string (required, immutable, in ['male', 'female'], == document ID)
+//   - templates: list (required, size <= 120) - client-sanitized saved meal template maps
+//   - customFoods: list (required, size <= 250) - client-sanitized custom/barcode-scanned food maps
 //   - updatedAt: timestamp (required, == request.time)
 //   - updatedByUid: string (required, 1..128 chars, == request.auth.uid)
 //
@@ -56,6 +66,7 @@ rules_version = '2';
 //   - getDoc / transaction on couples/{coupleId}
 //   - getDoc / onSnapshot collection read on couples/{coupleId}/profiles
 //   - onSnapshot query on couples/{coupleId}/days where('dateKey', '>=', cutoffDate)
+//   - getDoc / onSnapshot document read on couples/{coupleId}/foodLibrary/{slot} (own slot only)
 //
 // ===============================================================
 
@@ -262,6 +273,23 @@ service cloud.firestore {
              isOwner(data.updatedByUid);
     }
 
+    function isValidFoodLibrary(slot, data) {
+      return hasExactFields(data, [
+               'slot', 'templates', 'customFoods', 'updatedAt', 'updatedByUid'
+             ]) &&
+             data.slot is string &&
+             data.slot in ['male', 'female'] &&
+             data.slot == slot &&
+             data.templates is list &&
+             data.templates.size() <= 120 &&
+             data.customFoods is list &&
+             data.customFoods.size() <= 250 &&
+             data.updatedAt is timestamp &&
+             data.updatedAt == request.time &&
+             isValidUidString(data.updatedByUid) &&
+             isOwner(data.updatedByUid);
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -336,6 +364,32 @@ service cloud.firestore {
                          areImmutableFieldsUnchanged(['slot', 'dateKey']) &&
                          isValidDay(dayDocId, request.resource.data) &&
                          isSlotOwner(coupleId, request.resource.data.slot);
+
+        allow delete: if false;
+      }
+
+      match /foodLibrary/{slot} {
+        // Strictly deny enumeration; each partner reads only their own saved library
+        allow list: if false;
+
+        allow get: if isAuthenticated() &&
+                      isAuthorizedCoupleRoom(coupleId) &&
+                      slot in ['male', 'female'] &&
+                      isSlotOwner(coupleId, slot);
+
+        // Each partner can strictly create/update ONLY their own claimed slot foodLibrary
+        allow create: if isAuthenticated() &&
+                         isAuthorizedCoupleRoom(coupleId) &&
+                         slot in ['male', 'female'] &&
+                         isValidFoodLibrary(slot, request.resource.data) &&
+                         isSlotOwner(coupleId, slot);
+
+        allow update: if isAuthenticated() &&
+                         isAuthorizedCoupleRoom(coupleId) &&
+                         slot in ['male', 'female'] &&
+                         areImmutableFieldsUnchanged(['slot']) &&
+                         isValidFoodLibrary(slot, request.resource.data) &&
+                         isSlotOwner(coupleId, slot);
 
         allow delete: if false;
       }

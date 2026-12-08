@@ -1,10 +1,116 @@
 import { addDays, getLocalDateKey, uid } from './utils.js';
 import { calculateDailyTargets, emptyDayRecord, estimateWorkoutKcal } from './engine.js';
+import {
+  computeIngredientKcal,
+  computeIngredientsTotalKcal,
+  createDemoMealTemplates,
+  normalizeMealCategory
+} from './foods-catalog.js';
 
 const STORAGE_STATE_KEY = 'evolui_casal_v1';
 const STORAGE_REAL_BACKUP_KEY = 'evolui_casal_real_before_demo_v1';
 const STORAGE_UI_KEY = 'evolui_casal_ui_v2';
 const STORAGE_LOCKED_USER_KEY = 'evolui_casal_locked_user_v1';
+
+export const MAX_MEAL_TEMPLATES = 120;
+export const MAX_CUSTOM_FOODS = 250;
+export const MAX_MEAL_INGREDIENTS = 30;
+
+export function sanitizeIngredient(raw) {
+  const unitMode = raw?.unitMode === 'ml' || raw?.unit === 'ml' ? 'ml' : 'g';
+  const unitGrams = Math.min(5000, Math.max(0, Math.round((Number(raw?.unitGrams) || 0) * 10) / 10));
+  const unitLabel = unitGrams > 0 ? String(raw?.unitLabel || 'un').trim().slice(0, 16) : '';
+  const unit = raw?.unit === 'unit' && unitGrams > 0 ? 'unit' : unitMode;
+  const qty = Math.min(10000, Math.max(0.05, Math.round((Number(raw?.qty) || 0) * 100) / 100));
+  const kcalPer100 = Math.min(1000, Math.max(0, Math.round((Number(raw?.kcalPer100) || 0) * 10) / 10));
+  const item = {
+    id: String(raw?.id || uid('ing')).slice(0, 40),
+    foodId: String(raw?.foodId || '').slice(0, 48),
+    name: String(raw?.name || 'Alimento').trim().slice(0, 70) || 'Alimento',
+    qty,
+    unit,
+    unitMode,
+    kcalPer100,
+    unitLabel,
+    unitGrams,
+    kcal: 0
+  };
+  item.kcal = computeIngredientKcal(item);
+  return item;
+}
+
+export function sanitizeIngredientsList(list) {
+  if (!Array.isArray(list)) return [];
+  return list.slice(0, MAX_MEAL_INGREDIENTS).map(sanitizeIngredient);
+}
+
+export function sanitizeMealRecord(raw) {
+  const ingredients = sanitizeIngredientsList(raw?.ingredients);
+  const computedKcal =
+    ingredients.length > 0 && (raw?.kcal === undefined || raw?.kcal === null || raw?.kcal === '')
+      ? computeIngredientsTotalKcal(ingredients)
+      : Math.max(0, Math.min(20000, Math.round(Number(raw?.kcal) || 0)));
+
+  const meal = {
+    id: String(raw?.id || uid('meal')).slice(0, 40),
+    name: String(raw?.name || 'Refeição').trim().slice(0, 80) || 'Refeição',
+    kcal: computedKcal,
+    time: String(raw?.time || '').slice(0, 10),
+    category: normalizeMealCategory(raw?.category),
+    templateId: String(raw?.templateId || '').slice(0, 40)
+  };
+  if (ingredients.length > 0) {
+    meal.ingredients = ingredients;
+  }
+  return meal;
+}
+
+export function sanitizeMealTemplate(raw) {
+  const ingredients = sanitizeIngredientsList(raw?.ingredients);
+  const kcal =
+    ingredients.length > 0
+      ? computeIngredientsTotalKcal(ingredients)
+      : Math.max(0, Math.min(20000, Math.round(Number(raw?.kcal) || 0)));
+  const now = Date.now();
+  return {
+    id: String(raw?.id || uid('tpl')).slice(0, 40),
+    name: String(raw?.name || 'Modelo').trim().slice(0, 80) || 'Modelo',
+    category: normalizeMealCategory(raw?.category),
+    kcal,
+    ingredients,
+    useCount: Math.max(0, Math.round(Number(raw?.useCount) || 0)),
+    lastUsedAt: Math.max(0, Math.round(Number(raw?.lastUsedAt) || 0)),
+    updatedAt: Math.max(0, Math.round(Number(raw?.updatedAt) || now))
+  };
+}
+
+export function sanitizeCustomFood(raw) {
+  const unitMode = raw?.unitMode === 'ml' ? 'ml' : 'g';
+  const unitGrams = Math.min(5000, Math.max(0, Math.round((Number(raw?.unitGrams) || 0) * 10) / 10));
+  const unitLabel = unitGrams > 0 ? String(raw?.unitLabel || 'porção').trim().slice(0, 16) : '';
+  const defaultUnit = raw?.defaultUnit === 'unit' && unitGrams > 0 ? 'unit' : unitMode;
+  const defaultQty = Math.min(
+    5000,
+    Math.max(0.1, Math.round((Number(raw?.defaultQty) || (defaultUnit === 'unit' ? 1 : 100)) * 100) / 100)
+  );
+  return {
+    id: String(raw?.id || uid('food')).slice(0, 48),
+    name: String(raw?.name || 'Alimento').trim().slice(0, 70) || 'Alimento',
+    barcode: String(raw?.barcode || '').replace(/\D/g, '').slice(0, 14),
+    kcalPer100: Math.min(1000, Math.max(0, Math.round((Number(raw?.kcalPer100) || 0) * 10) / 10)),
+    unitMode,
+    unitLabel,
+    unitGrams,
+    defaultQty,
+    defaultUnit,
+    updatedAt: Math.max(0, Math.round(Number(raw?.updatedAt) || Date.now()))
+  };
+}
+
+export function sanitizeFoodLibraryList(list, sanitizer, max) {
+  if (!Array.isArray(list)) return [];
+  return list.slice(0, max).map(sanitizer);
+}
 
 export function createDefaultProfiles() {
   return {
@@ -45,12 +151,20 @@ export function createDefaultProfiles() {
 
 export function createEmptyDataState() {
   return {
-    version: 1,
+    version: 2,
     isDemoMode: false,
     profiles: createDefaultProfiles(),
     days: {
       male: {},
       female: {}
+    },
+    mealTemplates: {
+      male: [],
+      female: []
+    },
+    customFoods: {
+      male: [],
+      female: []
     }
   };
 }
@@ -76,7 +190,7 @@ function loadPersistedData() {
       femaleProfile.name = 'Fernanda';
     }
     return {
-      version: 1,
+      version: 2,
       isDemoMode: Boolean(parsed.isDemoMode),
       profiles: {
         male: { ...defaults.male, ...(parsed.profiles?.male || {}) },
@@ -85,6 +199,14 @@ function loadPersistedData() {
       days: {
         male: parsed.days?.male || {},
         female: parsed.days?.female || {}
+      },
+      mealTemplates: {
+        male: sanitizeFoodLibraryList(parsed.mealTemplates?.male, sanitizeMealTemplate, MAX_MEAL_TEMPLATES),
+        female: sanitizeFoodLibraryList(parsed.mealTemplates?.female, sanitizeMealTemplate, MAX_MEAL_TEMPLATES)
+      },
+      customFoods: {
+        male: sanitizeFoodLibraryList(parsed.customFoods?.male, sanitizeCustomFood, MAX_CUSTOM_FOODS),
+        female: sanitizeFoodLibraryList(parsed.customFoods?.female, sanitizeCustomFood, MAX_CUSTOM_FOODS)
       }
     };
   } catch {
@@ -153,7 +275,7 @@ function loadPersistedUi() {
 function cloneDayRecord(day) {
   if (!day) return emptyDayRecord();
   return {
-    meals: Array.isArray(day.meals) ? day.meals.map((m) => ({ ...m })) : [],
+    meals: Array.isArray(day.meals) ? day.meals.map(sanitizeMealRecord) : [],
     workouts: Array.isArray(day.workouts) ? day.workouts.map((w) => ({ ...w })) : [],
     isRestDay: Boolean(day.isRestDay),
     usedFreeMeal: Boolean(day.usedFreeMeal)
@@ -406,20 +528,45 @@ export function createAppStore() {
       return true;
     },
 
-    addMeal(slot, dateKey, { name, kcal, time }) {
+    addMeal(slot, dateKey, { name, kcal, time, category, templateId, ingredients }) {
       if (!canEditSlot(slot)) return false;
       const day = cloneDayRecord(ensureDay(slot, dateKey));
-      day.meals.push({
+      const newMeal = sanitizeMealRecord({
         id: uid('meal'),
-        name: String(name || 'Refeição').trim().slice(0, 80),
-        kcal: Math.max(0, Math.round(Number(kcal) || 0)),
-        time: String(time || '').slice(0, 10)
+        name,
+        kcal,
+        time,
+        category,
+        templateId,
+        ingredients
+      });
+      day.meals.push(newMeal);
+      data.days[slot][dateKey] = day;
+      persistData();
+      broadcastUpdate();
+      notify({ type: 'day', slot, dateKey, day });
+      return newMeal;
+    },
+
+    updateMeal(slot, dateKey, mealId, patch) {
+      if (!canEditSlot(slot)) return false;
+      const day = cloneDayRecord(ensureDay(slot, dateKey));
+      const idx = day.meals.findIndex((m) => m.id === mealId);
+      if (idx === -1) return false;
+      const current = day.meals[idx];
+      const nextIngredients =
+        patch.ingredients !== undefined ? patch.ingredients : current.ingredients || [];
+      day.meals[idx] = sanitizeMealRecord({
+        ...current,
+        ...patch,
+        id: current.id,
+        ingredients: nextIngredients
       });
       data.days[slot][dateKey] = day;
       persistData();
       broadcastUpdate();
       notify({ type: 'day', slot, dateKey, day });
-      return true;
+      return day.meals[idx];
     },
 
     removeMeal(slot, dateKey, mealId) {
@@ -430,6 +577,147 @@ export function createAppStore() {
       persistData();
       broadcastUpdate();
       notify({ type: 'day', slot, dateKey, day });
+      return true;
+    },
+
+    saveMealTemplate(slot, payload) {
+      if (!canEditSlot(slot)) return null;
+      if (!data.mealTemplates) data.mealTemplates = { male: [], female: [] };
+      const list = [...(data.mealTemplates[slot] || [])];
+      const existingIdx = payload?.id ? list.findIndex((t) => t.id === payload.id) : -1;
+      const existing = existingIdx >= 0 ? list[existingIdx] : null;
+      const saved = sanitizeMealTemplate({
+        ...(existing || {}),
+        ...payload,
+        id: existing ? existing.id : payload?.id || uid('tpl'),
+        useCount: existing ? existing.useCount : Number(payload?.useCount) || 0,
+        lastUsedAt: existing ? existing.lastUsedAt : Number(payload?.lastUsedAt) || 0,
+        updatedAt: Date.now()
+      });
+
+      if (existingIdx >= 0) {
+        list[existingIdx] = saved;
+      } else {
+        if (list.length >= MAX_MEAL_TEMPLATES) {
+          throw new Error(`Limite de ${MAX_MEAL_TEMPLATES} modelos atingido.`);
+        }
+        list.unshift(saved);
+      }
+
+      data = {
+        ...data,
+        mealTemplates: { ...data.mealTemplates, [slot]: list }
+      };
+      persistData();
+      broadcastUpdate();
+      notify({
+        type: 'foodLibrary',
+        slot,
+        templates: data.mealTemplates[slot],
+        customFoods: data.customFoods?.[slot] || []
+      });
+      return saved;
+    },
+
+    markTemplateUsed(slot, templateId) {
+      if (!canEditSlot(slot) || !templateId) return false;
+      const list = [...(data.mealTemplates?.[slot] || [])];
+      const idx = list.findIndex((t) => t.id === templateId);
+      if (idx === -1) return false;
+      list[idx] = {
+        ...list[idx],
+        useCount: (Number(list[idx].useCount) || 0) + 1,
+        lastUsedAt: Date.now()
+      };
+      data = {
+        ...data,
+        mealTemplates: { ...data.mealTemplates, [slot]: list }
+      };
+      persistData();
+      broadcastUpdate();
+      notify({
+        type: 'foodLibrary',
+        slot,
+        templates: data.mealTemplates[slot],
+        customFoods: data.customFoods?.[slot] || []
+      });
+      return true;
+    },
+
+    removeMealTemplate(slot, templateId) {
+      if (!canEditSlot(slot)) return false;
+      const list = (data.mealTemplates?.[slot] || []).filter((t) => t.id !== templateId);
+      data = {
+        ...data,
+        mealTemplates: { ...(data.mealTemplates || { male: [], female: [] }), [slot]: list }
+      };
+      persistData();
+      broadcastUpdate();
+      notify({
+        type: 'foodLibrary',
+        slot,
+        templates: data.mealTemplates[slot],
+        customFoods: data.customFoods?.[slot] || []
+      });
+      return true;
+    },
+
+    saveCustomFood(slot, payload) {
+      if (!canEditSlot(slot)) return null;
+      if (!data.customFoods) data.customFoods = { male: [], female: [] };
+      const list = [...(data.customFoods[slot] || [])];
+      const cleanBarcode = String(payload?.barcode || '').replace(/\D/g, '').slice(0, 14);
+      const existingIdx = list.findIndex(
+        (f) => (payload?.id && f.id === payload.id) || (cleanBarcode && f.barcode === cleanBarcode)
+      );
+      const existing = existingIdx >= 0 ? list[existingIdx] : null;
+      const saved = sanitizeCustomFood({
+        ...(existing || {}),
+        ...payload,
+        id: existing ? existing.id : payload?.id || uid('food'),
+        barcode: cleanBarcode,
+        updatedAt: Date.now()
+      });
+
+      if (existingIdx >= 0) {
+        list[existingIdx] = saved;
+      } else {
+        if (list.length >= MAX_CUSTOM_FOODS) {
+          list.pop();
+        }
+        list.unshift(saved);
+      }
+
+      data = {
+        ...data,
+        customFoods: { ...data.customFoods, [slot]: list }
+      };
+      persistData();
+      broadcastUpdate();
+      notify({
+        type: 'foodLibrary',
+        slot,
+        templates: data.mealTemplates?.[slot] || [],
+        customFoods: data.customFoods[slot]
+      });
+      return saved;
+    },
+
+    removeCustomFood(slot, foodId) {
+      if (!canEditSlot(slot)) return false;
+      const list = (data.customFoods?.[slot] || []).filter((f) => f.id !== foodId);
+      data = {
+        ...data,
+        customFoods: { ...(data.customFoods || { male: [], female: [] }), [slot]: list }
+      };
+      persistData();
+      broadcastUpdate();
+      notify({
+        type: 'foodLibrary',
+        slot,
+        templates: data.mealTemplates?.[slot] || [],
+        customFoods: data.customFoods[slot]
+      });
       return true;
     },
 
@@ -500,6 +788,25 @@ export function createAppStore() {
       notify(null);
     },
 
+    applyRemoteFoodLibrary(slot, libraryData) {
+      if (slot !== 'male' && slot !== 'female') return;
+      if (!data.mealTemplates) data.mealTemplates = { male: [], female: [] };
+      if (!data.customFoods) data.customFoods = { male: [], female: [] };
+      data = {
+        ...data,
+        mealTemplates: {
+          ...data.mealTemplates,
+          [slot]: sanitizeFoodLibraryList(libraryData?.templates, sanitizeMealTemplate, MAX_MEAL_TEMPLATES)
+        },
+        customFoods: {
+          ...data.customFoods,
+          [slot]: sanitizeFoodLibraryList(libraryData?.customFoods, sanitizeCustomFood, MAX_CUSTOM_FOODS)
+        }
+      };
+      persistData();
+      notify(null);
+    },
+
     exportBackupJson() {
       return JSON.stringify(data, null, 2);
     },
@@ -511,7 +818,7 @@ export function createAppStore() {
       }
       const defaults = createDefaultProfiles();
       data = {
-        version: 1,
+        version: 2,
         isDemoMode: false,
         profiles: {
           male: { ...defaults.male, ...(parsed.profiles.male || {}) },
@@ -520,6 +827,14 @@ export function createAppStore() {
         days: {
           male: parsed.days.male || {},
           female: parsed.days.female || {}
+        },
+        mealTemplates: {
+          male: sanitizeFoodLibraryList(parsed.mealTemplates?.male, sanitizeMealTemplate, MAX_MEAL_TEMPLATES),
+          female: sanitizeFoodLibraryList(parsed.mealTemplates?.female, sanitizeMealTemplate, MAX_MEAL_TEMPLATES)
+        },
+        customFoods: {
+          male: sanitizeFoodLibraryList(parsed.customFoods?.male, sanitizeCustomFood, MAX_CUSTOM_FOODS),
+          female: sanitizeFoodLibraryList(parsed.customFoods?.female, sanitizeCustomFood, MAX_CUSTOM_FOODS)
         }
       };
       persistData();
@@ -532,8 +847,20 @@ export function createAppStore() {
         const saved = localStorage.getItem(STORAGE_REAL_BACKUP_KEY);
         localStorage.removeItem(STORAGE_REAL_BACKUP_KEY);
         if (saved) {
-          data = JSON.parse(saved);
-          data.isDemoMode = false;
+          const parsed = JSON.parse(saved);
+          data = {
+            ...createEmptyDataState(),
+            ...parsed,
+            isDemoMode: false,
+            mealTemplates: {
+              male: sanitizeFoodLibraryList(parsed.mealTemplates?.male, sanitizeMealTemplate, MAX_MEAL_TEMPLATES),
+              female: sanitizeFoodLibraryList(parsed.mealTemplates?.female, sanitizeMealTemplate, MAX_MEAL_TEMPLATES)
+            },
+            customFoods: {
+              male: sanitizeFoodLibraryList(parsed.customFoods?.male, sanitizeCustomFood, MAX_CUSTOM_FOODS),
+              female: sanitizeFoodLibraryList(parsed.customFoods?.female, sanitizeCustomFood, MAX_CUSTOM_FOODS)
+            }
+          };
         } else {
           data = createEmptyDataState();
         }
@@ -656,11 +983,51 @@ export function createAppStore() {
         }
       }
 
+      demo.mealTemplates = {
+        male: createDemoMealTemplates('male'),
+        female: createDemoMealTemplates('female')
+      };
+      demo.customFoods = {
+        male: [
+          {
+            id: 'food_demo_bar',
+            name: 'Barra Proteica Bold Cookies',
+            barcode: '7898683760015',
+            kcalPer100: 365,
+            unitMode: 'g',
+            unitLabel: 'un',
+            unitGrams: 60,
+            defaultQty: 1,
+            defaultUnit: 'unit',
+            updatedAt: Date.now()
+          }
+        ],
+        female: []
+      };
+
       // Today in progress (partial meals — hitting Green today evolves Couple to day 18 Chama branca!)
+      const maleCafeTpl = demo.mealTemplates.male[0];
+      const maleAlmocoTpl = demo.mealTemplates.male[1];
       demo.days.male[todayKey] = {
         meals: [
-          { id: uid('m'), name: 'Café proteico', kcal: 480, time: '08:15' },
-          { id: uid('m'), name: 'Almoço balanceado', kcal: 820, time: '12:35' }
+          {
+            id: uid('m'),
+            name: 'Café proteico',
+            kcal: maleCafeTpl.kcal,
+            time: '08:15',
+            category: 'breakfast',
+            templateId: maleCafeTpl.id,
+            ingredients: maleCafeTpl.ingredients.map((i) => ({ ...i }))
+          },
+          {
+            id: uid('m'),
+            name: 'Almoço balanceado',
+            kcal: maleAlmocoTpl.kcal,
+            time: '12:35',
+            category: 'lunch',
+            templateId: maleAlmocoTpl.id,
+            ingredients: maleAlmocoTpl.ingredients.map((i) => ({ ...i }))
+          }
         ],
         workouts: [
           {
