@@ -1,4 +1,12 @@
 import { addDays, getLocalDateKey } from './utils.js';
+import {
+  MAX_CUSTOM_FOODS,
+  MAX_MEAL_TEMPLATES,
+  sanitizeCustomFood,
+  sanitizeFoodLibraryList,
+  sanitizeMealRecord,
+  sanitizeMealTemplate
+} from './state.js';
 
 const STORAGE_ROOM_KEY = 'evolui_casal_firebase_room_v2';
 const FIREBASE_VERSION = '11.4.0';
@@ -93,6 +101,7 @@ export function createFirebaseSync(store) {
   let db = null;
   let unsubProfiles = null;
   let unsubDays = null;
+  let unsubFoodLibrary = null;
   const statusListeners = new Set();
 
   function emitStatus(patch) {
@@ -127,6 +136,10 @@ export function createFirebaseSync(store) {
       unsubDays();
       unsubDays = null;
     }
+    if (unsubFoodLibrary) {
+      unsubFoodLibrary();
+      unsubFoodLibrary = null;
+    }
   }
 
   function sanitizeProfileForFirestore(profile, uid) {
@@ -156,12 +169,7 @@ export function createFirebaseSync(store) {
       dateKey,
       isRestDay: Boolean(day.isRestDay),
       usedFreeMeal: Boolean(day.usedFreeMeal),
-      meals: (day.meals || []).slice(0, 40).map((m) => ({
-        id: String(m.id || '').slice(0, 40),
-        name: String(m.name || 'Refeição').slice(0, 80),
-        kcal: Math.max(0, Math.round(Number(m.kcal) || 0)),
-        time: String(m.time || '').slice(0, 10)
-      })),
+      meals: (day.meals || []).slice(0, 40).map(sanitizeMealRecord),
       workouts: (day.workouts || []).slice(0, 20).map((w) => ({
         id: String(w.id || '').slice(0, 40),
         type: String(w.type || 'strength').slice(0, 30),
@@ -171,6 +179,16 @@ export function createFirebaseSync(store) {
         kcal: Math.max(0, Math.round(Number(w.kcal) || 0)),
         time: String(w.time || '').slice(0, 10)
       })),
+      updatedAt: sdk.fsMod.serverTimestamp(),
+      updatedByUid: uid
+    };
+  }
+
+  function sanitizeFoodLibraryForFirestore(slot, templates, customFoods, uid) {
+    return {
+      slot: slot === 'female' ? 'female' : 'male',
+      templates: sanitizeFoodLibraryList(templates, sanitizeMealTemplate, MAX_MEAL_TEMPLATES),
+      customFoods: sanitizeFoodLibraryList(customFoods, sanitizeCustomFood, MAX_CUSTOM_FOODS),
       updatedAt: sdk.fsMod.serverTimestamp(),
       updatedByUid: uid
     };
@@ -252,7 +270,7 @@ export function createFirebaseSync(store) {
 
   function startListeners(roomId, slot, user) {
     clearListeners();
-    const { collection, query, where, onSnapshot } = sdk.fsMod;
+    const { collection, doc, query, where, onSnapshot } = sdk.fsMod;
 
     const profilesCol = collection(db, 'couples', roomId, 'profiles');
     unsubProfiles = onSnapshot(
@@ -293,6 +311,20 @@ export function createFirebaseSync(store) {
       }
     );
 
+    const foodLibRef = doc(db, 'couples', roomId, 'foodLibrary', slot);
+    unsubFoodLibrary = onSnapshot(
+      foodLibRef,
+      (docSnap) => {
+        if (store.getState().data.isDemoMode) return;
+        if (docSnap.exists()) {
+          store.applyRemoteFoodLibrary(slot, docSnap.data());
+        }
+      },
+      () => {
+        // Non-fatal: keep local meal templates working if rules haven't propagated yet
+      }
+    );
+
     emitStatus({
       connected: true,
       connecting: false,
@@ -321,6 +353,12 @@ export function createFirebaseSync(store) {
       } else if (mutation.type === 'day' && mutation.slot === mySlot) {
         const ref = doc(db, 'couples', roomId, 'days', `${mySlot}_${mutation.dateKey}`);
         await setDoc(ref, sanitizeDayForFirestore(mySlot, mutation.dateKey, mutation.day, userUid));
+      } else if (mutation.type === 'foodLibrary' && mutation.slot === mySlot) {
+        const ref = doc(db, 'couples', roomId, 'foodLibrary', mySlot);
+        await setDoc(
+          ref,
+          sanitizeFoodLibraryForFirestore(mySlot, mutation.templates, mutation.customFoods, userUid)
+        );
       } else if (mutation.type === 'syncOwnSlot' && mutation.data) {
         const pRef = doc(db, 'couples', roomId, 'profiles', mySlot);
         await setDoc(pRef, sanitizeProfileForFirestore(mutation.data.profiles[mySlot], userUid));
@@ -329,6 +367,16 @@ export function createFirebaseSync(store) {
           const dRef = doc(db, 'couples', roomId, 'days', `${mySlot}_${dateKey}`);
           await setDoc(dRef, sanitizeDayForFirestore(mySlot, dateKey, day, userUid));
         }
+        const fRef = doc(db, 'couples', roomId, 'foodLibrary', mySlot);
+        await setDoc(
+          fRef,
+          sanitizeFoodLibraryForFirestore(
+            mySlot,
+            mutation.data.mealTemplates?.[mySlot] || [],
+            mutation.data.customFoods?.[mySlot] || [],
+            userUid
+          )
+        );
       }
     } catch (err) {
       emitStatus({ message: `Erro ao sincronizar: ${err.code || err.message}` });

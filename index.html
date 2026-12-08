@@ -147,10 +147,15 @@
       <div id="dialog-flame-tiers-body" class="sheet__body"></div>
     </dialog>
 
-    <dialog id="dialog-meal" class="sheet-dialog" aria-labelledby="dialog-meal-title">
+    <dialog id="dialog-meal" class="sheet-dialog sheet-dialog--tall" aria-labelledby="dialog-meal-title">
       <div class="sheet__grabber" aria-hidden="true"></div>
       <div class="sheet__header">
-        <h2 id="dialog-meal-title" class="sheet__title">Refeição</h2>
+        <div class="sheet__title-group">
+          <button type="button" id="btn-meal-back" class="icon-btn icon-btn--plain" hidden aria-label="Voltar">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+          </button>
+          <h2 id="dialog-meal-title" class="sheet__title">Refeição</h2>
+        </div>
         <button type="button" class="icon-btn icon-btn--plain" data-close-dialog="dialog-meal" aria-label="Fechar">✕</button>
       </div>
       <div id="dialog-meal-body" class="sheet__body"></div>

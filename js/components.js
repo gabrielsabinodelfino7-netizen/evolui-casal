@@ -20,7 +20,10 @@ export const ICONS = {
   rest: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`,
   freeMeal: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2l2.4 4.9 5.4.8-3.9 3.8.9 5.4L12 14.4l-4.8 2.5.9-5.4-3.9-3.8 5.4-.8L12 2z"/></svg>`,
   trash: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>`,
-  plusSm: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>`
+  plusSm: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>`,
+  edit: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>`,
+  barcode: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><path d="M3 5v14"/><path d="M7 5v14"/><path d="M10 5v14"/><path d="M14 5v14"/><path d="M17 5v14"/><path d="M21 5v14"/></svg>`,
+  camera: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z"/><circle cx="12" cy="13" r="3"/></svg>`
 };
 
 function flameStyleVars(tier, colorMode) {
@@ -470,27 +473,56 @@ export function renderProfileView({ slot, data, ui, history }) {
   const mealsHtml =
     dayRecord.meals.length > 0
       ? dayRecord.meals
-          .map(
-            (m) => `
+          .map((m) => {
+            const ingCount = Array.isArray(m.ingredients) ? m.ingredients.length : 0;
+            const metaParts = [];
+            if (m.time) metaParts.push(m.time);
+            if (ingCount > 0) metaParts.push(`${ingCount} ${ingCount === 1 ? 'item' : 'itens'}`);
+            const metaText = metaParts.join(' · ');
+
+            if (isMine) {
+              return `
+          <div class="log-row log-row--editable">
+            <button
+              type="button"
+              class="log-row__btn"
+              data-action="edit-meal"
+              data-slot="${slot}"
+              data-id="${escapeHtml(m.id)}"
+              aria-label="Editar ${escapeHtml(m.name)} (${Number(m.kcal).toLocaleString('pt-BR')} kcal)"
+            >
+              <span class="log-row__left">
+                <span class="log-row__icon">${ICONS.meal}</span>
+                <span style="min-inline-size:0;text-align:left;">
+                  <span class="log-row__title">${escapeHtml(m.name)}</span>
+                  ${metaText ? `<span class="log-row__meta tabular-nums">${escapeHtml(metaText)}</span>` : ''}
+                </span>
+              </span>
+              <span class="log-row__kcal tabular-nums">${Number(m.kcal).toLocaleString('pt-BR')} kcal</span>
+            </button>
+            <div class="log-row__right">
+              <button type="button" class="icon-btn icon-btn--plain log-row__edit-ico" data-action="edit-meal" data-slot="${slot}" data-id="${escapeHtml(m.id)}" aria-label="Editar ${escapeHtml(m.name)}">${ICONS.edit}</button>
+              <button type="button" class="icon-btn icon-btn--plain" data-action="delete-meal" data-slot="${slot}" data-id="${escapeHtml(m.id)}" aria-label="Remover ${escapeHtml(m.name)}">${ICONS.trash}</button>
+            </div>
+          </div>
+        `;
+            }
+
+            return `
           <div class="log-row">
             <div class="log-row__left">
               <span class="log-row__icon">${ICONS.meal}</span>
               <div style="min-inline-size:0;">
                 <div class="log-row__title">${escapeHtml(m.name)}</div>
-                <div class="log-row__meta tabular-nums">${escapeHtml(m.time || '')}</div>
+                ${metaText ? `<div class="log-row__meta tabular-nums">${escapeHtml(metaText)}</div>` : ''}
               </div>
             </div>
             <div class="log-row__right">
               <span class="log-row__kcal tabular-nums">${Number(m.kcal).toLocaleString('pt-BR')} kcal</span>
-              ${
-                isMine
-                  ? `<button type="button" class="icon-btn icon-btn--plain" data-action="delete-meal" data-slot="${slot}" data-id="${escapeHtml(m.id)}" aria-label="Remover ${escapeHtml(m.name)}">${ICONS.trash}</button>`
-                  : ''
-              }
             </div>
           </div>
-        `
-          )
+        `;
+          })
           .join('')
       : `<div class="log-empty">Sem refeições</div>`;
 

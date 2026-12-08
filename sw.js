@@ -1,4 +1,4 @@
-const CACHE_NAME = 'evolui-casal-shell-v8';
+const CACHE_NAME = 'evolui-casal-shell-v9';
 const APP_SHELL = [
   './',
   './index.html',
@@ -9,9 +9,12 @@ const APP_SHELL = [
   './styles/layout.css',
   './js/utils.js',
   './js/engine.js',
+  './js/foods-catalog.js',
+  './js/barcode-scanner.js',
   './js/state.js',
   './js/firebase-sync.js',
   './js/components.js',
+  './js/meal-sheet.js',
   './js/app.js'
 ];
 

@@ -18,6 +18,18 @@ import {
 import { createAppStore } from './state.js';
 import { createFirebaseSync } from './firebase-sync.js';
 import { ICONS, renderCoupleView, renderFlameTiersList, renderProfileView } from './components.js';
+import { createMealSheetController } from './meal-sheet.js';
+
+// Load switch polyfill strictly when native `<input type="checkbox" switch>` is unsupported
+if (typeof HTMLInputElement !== 'undefined' && !('switch' in HTMLInputElement.prototype)) {
+  import('https://cdn.jsdelivr.net/npm/input-switch-polyfill/+esm')
+    .then(() => {
+      document.documentElement.dataset.switchPolyfill = 'loaded';
+    })
+    .catch(() => {
+      // Offline / blocked CDN: CSS fallback styling on [data-switch-fallback] stays active
+    });
+}
 
 const store = createAppStore();
 const cloudSync = createFirebaseSync(store);
@@ -99,6 +111,9 @@ function supportsTopLayerExit() {
 
 async function closeTopLayer(dialog) {
   if (!dialog || !dialog.open) return;
+  if (dialog === dom.mealDialog) {
+    mealSheet?.stopCamera?.();
+  }
   if (!supportsTopLayerExit()) {
     dialog.setAttribute('data-closing', '');
     const animations = dialog.getAnimations({ subtree: true });
@@ -306,72 +321,166 @@ function openIdentityModal(errorMsg = '') {
   openDialog(dom.identityDialog);
 }
 
-function openMealModal() {
+/* ==========================================================================
+   Post-Interaction Validation ARIA Sync (validate-input-after-interaction)
+   ========================================================================== */
+const SUPPORTS_USER_INVALID = Boolean(window.CSS?.supports?.('selector(:user-invalid)'));
+const validationDirty = new WeakMap();
+const validationFlagged = new WeakSet();
+const validationAnnounced = new WeakSet();
+let validationAnnounceTimer = 0;
+let validationAnnouncedField = null;
+
+const ariaAnnouncer = document.createElement('div');
+ariaAnnouncer.setAttribute('aria-live', 'polite');
+ariaAnnouncer.className = 'visually-hidden';
+document.body.append(ariaAnnouncer);
+
+function linkFieldError(el, shown) {
+  const errorId = el.dataset?.error;
+  if (!errorId) return;
+  const ids = (el.getAttribute('aria-describedby') || '')
+    .split(/\s+/)
+    .filter((id) => id && id !== errorId);
+  if (shown) ids.push(errorId);
+  if (ids.length) el.setAttribute('aria-describedby', ids.join(' '));
+  else el.removeAttribute('aria-describedby');
+}
+
+function getSpokenText(node) {
+  const copy = node.cloneNode(true);
+  copy.querySelectorAll('[aria-hidden="true"]').forEach((n) => n.remove());
+  copy
+    .querySelectorAll('[role="img"][aria-label]')
+    .forEach((n) => n.replaceWith(`${n.getAttribute('aria-label')}: `));
+  return copy.textContent.replace(/\s+/g, ' ').trim();
+}
+
+function announceFieldError(el) {
+  const errorEl = el.dataset?.error ? document.getElementById(el.dataset.error) : null;
+  if (!errorEl) return;
+  const labelText = el.labels?.[0] ? `${getSpokenText(el.labels[0])}: ` : '';
+  clearTimeout(validationAnnounceTimer);
+  ariaAnnouncer.textContent = '';
+  validationAnnouncedField = el;
+  validationAnnounceTimer = setTimeout(() => {
+    ariaAnnouncer.textContent = labelText + getSpokenText(errorEl);
+  }, 500);
+}
+
+function syncFieldAria(el, announce = false) {
+  if (!el?.matches?.('input, select, textarea')) return;
+  if (!SUPPORTS_USER_INVALID) {
+    if (!el.hasAttribute('aria-invalid')) el.setAttribute('aria-invalid', 'false');
+    return;
+  }
+  const invalid = el.matches(':user-invalid');
+  if (invalid) {
+    if (announce && !validationAnnounced.has(el)) {
+      announceFieldError(el);
+      validationAnnounced.add(el);
+    }
+    el.setAttribute('aria-invalid', 'true');
+    linkFieldError(el, true);
+    validationFlagged.add(el);
+  } else if (validationFlagged.has(el) || el.getAttribute('aria-invalid') !== 'true') {
+    el.setAttribute('aria-invalid', 'false');
+    linkFieldError(el, false);
+    validationFlagged.delete(el);
+    validationAnnounced.delete(el);
+    if (validationAnnouncedField === el) {
+      clearTimeout(validationAnnounceTimer);
+      ariaAnnouncer.textContent = '';
+    }
+  }
+}
+
+function syncAriaWithin(root) {
+  root?.querySelectorAll?.('input, select, textarea').forEach((el) => syncFieldAria(el));
+}
+
+if (SUPPORTS_USER_INVALID) {
+  document.addEventListener('blur', (e) => syncFieldAria(e.target, true), true);
+  document.addEventListener('input', (e) => {
+    if (e.target?.hasAttribute?.('aria-invalid')) syncFieldAria(e.target);
+  });
+  document.addEventListener('change', (e) => syncFieldAria(e.target, true), true);
+  document.addEventListener(
+    'invalid',
+    (e) => {
+      validationAnnounced.add(e.target);
+      syncFieldAria(e.target);
+    },
+    true
+  );
+  document.addEventListener(
+    'reset',
+    (e) => {
+      setTimeout(() => [...(e.target?.elements || [])].forEach((el) => syncFieldAria(el)));
+    },
+    true
+  );
+} else {
+  const applyFallback = (input) => {
+    const valid = input.validity.valid;
+    input.classList.toggle('user-invalid-fallback', !valid);
+    input.setAttribute('aria-invalid', valid ? 'false' : 'true');
+    linkFieldError(input, !valid);
+  };
+  document.addEventListener(
+    'blur',
+    (e) => {
+      if (!e.target?.checkValidity) return;
+      const st = validationDirty.get(e.target) || { interacted: false, blurred: false };
+      st.blurred = true;
+      validationDirty.set(e.target, st);
+      if (st.interacted) applyFallback(e.target);
+    },
+    true
+  );
+  document.addEventListener('input', (e) => {
+    if (!e.target?.checkValidity) return;
+    const st = validationDirty.get(e.target) || { interacted: false, blurred: false };
+    st.interacted = true;
+    validationDirty.set(e.target, st);
+    if (st.blurred) applyFallback(e.target);
+  });
+  document.addEventListener(
+    'invalid',
+    (e) => {
+      if (!e.target?.checkValidity) return;
+      validationDirty.set(e.target, { interacted: true, blurred: true });
+      applyFallback(e.target);
+    },
+    true
+  );
+}
+
+const mealSheet = createMealSheetController({
+  dialogEl: dom.mealDialog,
+  titleEl: document.getElementById('dialog-meal-title'),
+  backBtnEl: document.getElementById('btn-meal-back'),
+  bodyEl: document.getElementById('dialog-meal-body'),
+  store,
+  openDialog,
+  closeDialog: closeTopLayer,
+  showToast,
+  syncAriaWithin
+});
+
+function openMealModal(initialTab = 'templates') {
   const slot = getLockedSlotOrPrompt();
   if (!slot) return;
+  mealSheet.openNew(slot, initialTab);
+}
 
+function openEditMealModal(slot, mealId) {
+  const locked = getLockedSlotOrPrompt();
+  if (!locked || locked !== slot) return;
   const { data, ui } = store.getState();
-  const profile = data.profiles[slot];
-  const dayRecord = data.days[slot]?.[ui.selectedDateKey] || {
-    meals: [],
-    workouts: [],
-    isRestDay: false,
-    usedFreeMeal: false
-  };
-  const freeInfo = computeWeeklyFreeMeals(data.days, slot, ui.selectedDateKey, profile.freeMealsPerWeek);
-  const freeActive = Boolean(dayRecord.usedFreeMeal);
-  const noFreeLeft = !freeActive && freeInfo.remainingCount <= 0;
-
-  const body = document.getElementById('dialog-meal-body');
-  body.innerHTML = `
-    <div class="form-stack">
-      <div class="special-toggle ${freeActive ? 'special-toggle--free' : ''}">
-        <div style="display:flex;align-items:center;gap:9px;min-inline-size:0;">
-          <span style="color:#D97706;display:inline-flex;">${ICONS.freeMeal}</span>
-          <div style="min-inline-size:0;">
-            <div style="font-size:0.86rem;font-weight:800;">Usar refeição livre</div>
-            <div class="tabular-nums" style="font-size:0.72rem;color:var(--ink-secondary);">
-              ${freeActive ? 'Ativa hoje (Verde · 1.0)' : `${freeInfo.remainingCount} de ${freeInfo.quota} restantes`}
-            </div>
-          </div>
-        </div>
-        <button
-          type="button"
-          id="btn-modal-toggle-free"
-          class="btn ${freeActive ? 'btn--primary' : 'btn--glass'} btn--sm"
-          ${noFreeLeft ? 'disabled' : ''}
-        >
-          ${freeActive ? 'Desfazer' : noFreeLeft ? '0 livres' : 'Usar'}
-        </button>
-      </div>
-
-      <form id="form-meal" class="form-stack">
-        <div class="chip-row">
-          <button type="button" class="chip-btn" data-preset-name="Café da manhã" data-preset-kcal="380">Café · 380</button>
-          <button type="button" class="chip-btn" data-preset-name="Almoço" data-preset-kcal="650">Almoço · 650</button>
-          <button type="button" class="chip-btn" data-preset-name="Lanche" data-preset-kcal="280">Lanche · 280</button>
-          <button type="button" class="chip-btn" data-preset-name="Jantar" data-preset-kcal="550">Jantar · 550</button>
-        </div>
-
-        <div class="field">
-          <label class="field__label" for="meal-name-input">Descrição</label>
-          <input id="meal-name-input" class="input" type="text" required maxlength="80" placeholder="Ex: Frango, arroz e salada" />
-        </div>
-
-        <div class="field">
-          <label class="field__label" for="meal-kcal-input">Calorias (kcal)</label>
-          <input id="meal-kcal-input" class="input tabular-nums" type="number" inputmode="numeric" required min="1" max="6000" step="1" placeholder="550" />
-        </div>
-
-        <div class="sheet-actions">
-          <button type="button" class="btn btn--glass" data-close-dialog="dialog-meal">Fechar</button>
-          <button type="submit" class="btn btn--primary">Salvar</button>
-        </div>
-      </form>
-    </div>
-  `;
-
-  openDialog(dom.mealDialog);
+  const meal = (data.days[slot]?.[ui.selectedDateKey]?.meals || []).find((m) => m.id === mealId);
+  if (!meal) return;
+  mealSheet.openEditMeal(slot, meal);
 }
 
 function updateWorkoutEstimate() {
@@ -814,24 +923,6 @@ document.addEventListener('click', (event) => {
     return;
   }
 
-  if (event.target.closest('#btn-modal-toggle-free')) {
-    const slot = getLockedSlotOrPrompt();
-    if (!slot) return;
-    const { data, ui } = store.getState();
-    const dateKey = ui.selectedDateKey;
-    const currentDay = data.days[slot]?.[dateKey];
-    const freeInfo = computeWeeklyFreeMeals(data.days, slot, dateKey, data.profiles[slot].freeMealsPerWeek);
-
-    if (!currentDay?.usedFreeMeal && freeInfo.remainingCount <= 0) {
-      showToast('Sem refeições livres esta semana.');
-      return;
-    }
-    store.toggleFreeMeal(slot, dateKey);
-    showToast(!currentDay?.usedFreeMeal ? 'Refeição livre ativada!' : 'Refeição livre desmarcada.');
-    openMealModal();
-    return;
-  }
-
   if (event.target.closest('#btn-modal-toggle-rest')) {
     const slot = getLockedSlotOrPrompt();
     if (!slot) return;
@@ -882,6 +973,10 @@ document.addEventListener('click', (event) => {
       openFlameTiersModal(days);
       return;
     }
+    if (action === 'edit-meal') {
+      openEditMealModal(slot, id);
+      return;
+    }
     if (action === 'delete-meal') {
       if (store.removeMeal(slot, store.getState().ui.selectedDateKey, id)) {
         showToast('Refeição removida.');
@@ -915,13 +1010,6 @@ document.addEventListener('click', (event) => {
       store.dismissDemoBanner();
       return;
     }
-  }
-
-  const presetBtn = event.target.closest('[data-preset-name]');
-  if (presetBtn) {
-    document.getElementById('meal-name-input').value = presetBtn.dataset.presetName;
-    document.getElementById('meal-kcal-input').value = presetBtn.dataset.presetKcal;
-    return;
   }
 
   const wrkTypeBtn = event.target.closest('[data-workout-type]');
@@ -1110,22 +1198,6 @@ document.addEventListener('submit', async (event) => {
     } catch (err) {
       showToast(err.message || 'Chave inválida.');
     }
-    return;
-  }
-
-  if (event.target.id === 'form-meal') {
-    event.preventDefault();
-    const slot = getLockedSlotOrPrompt();
-    if (!slot) return;
-    const name = document.getElementById('meal-name-input').value.trim();
-    const kcal = Number(document.getElementById('meal-kcal-input').value);
-    store.addMeal(slot, store.getState().ui.selectedDateKey, {
-      name,
-      kcal,
-      time: formatTimeNow()
-    });
-    closeTopLayer(dom.mealDialog);
-    showToast(`+${kcal} kcal adicionado.`);
     return;
   }
 
