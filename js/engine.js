@@ -17,10 +17,30 @@ export const INTENSITY_LABELS = {
 };
 
 export const ACTIVITY_FACTORS = [
-  { value: 1.2, label: 'Sedentário (1.20)' },
-  { value: 1.25, label: 'Leve no dia a dia (1.25)' },
-  { value: 1.35, label: 'Moderado no dia a dia (1.35)' },
-  { value: 1.45, label: 'Rotina ativa (1.45)' }
+  {
+    value: 1.2,
+    label: 'Sedentário',
+    tag: '1.20',
+    desc: 'Trabalho sentado o dia todo (escritório ou home office) e pouco deslocamento a pé (menos de 4 mil passos/dia).'
+  },
+  {
+    value: 1.25,
+    label: 'Leve',
+    tag: '1.25 · Recomendado',
+    desc: 'Maior parte do dia sentado, mas faz tarefas de casa ou pequenas caminhadas (~4 a 6,5 mil passos/dia).'
+  },
+  {
+    value: 1.35,
+    label: 'Moderado',
+    tag: '1.35',
+    desc: 'Passa boa parte do dia em pé ou caminhando no trabalho e na rotina (~6,5 a 9,5 mil passos/dia).'
+  },
+  {
+    value: 1.45,
+    label: 'Ativo',
+    tag: '1.45',
+    desc: 'Rotina física intensa fora da academia, quase o dia inteiro em movimento (mais de 9,5 mil passos/dia).'
+  }
 ];
 
 /**
